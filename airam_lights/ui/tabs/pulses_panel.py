@@ -48,6 +48,7 @@ from ...engine.rules import BEAT_MODES, sequencer_dark_only
 from ..controller import AppController
 from ..widgets.hue_slider import HueSlider
 from ..widgets.musical import PHRASE_LENGTHS, choice_combo, inactive_note, labeled_combo, set_active, show_note
+from ..widgets.palette_editor import PaletteEditor
 from ..widgets.param_slider import FloatSlider
 from ..widgets.section import CollapsibleSection
 
@@ -449,7 +450,8 @@ class PulsesPanel(QWidget):
         set_active(
             [self.seq_strobe_placement_combo, self.seq_strobe_level_combo, self.seq_strobe_chance_slider,
              self.seq_strobe_gap_slider, self.seq_strobe_length_combo, self.seq_strobe_wave_combo,
-             self.seq_strobe_brightness_slider, self.seq_strobe_test_button],
+             self.seq_strobe_brightness_slider, self.seq_strobe_test_button, self.seq_strobe_color_checkbox,
+             self.seq_strobe_palette],
             extras and direct and sq.strobe_enabled,
             extras_off or (not_direct if not direct else "The strobe is off."),
         )
@@ -466,7 +468,8 @@ class PulsesPanel(QWidget):
         set_active(
             [self.seq_flash_strobe_placement_combo, self.seq_flash_strobe_level_combo,
              self.seq_flash_strobe_chance_slider, self.seq_flash_strobe_gap_slider,
-             self.seq_flash_strobe_brightness_slider],
+             self.seq_flash_strobe_brightness_slider, self.seq_flash_strobe_color_checkbox,
+             self.seq_flash_strobe_palette],
             extras and direct and white and sq.flash_strobe_enabled,
             extras_off or (not_direct if not direct else "White pulses are off." if not white else "Flash strobe is off."),
         )
@@ -730,7 +733,7 @@ class PulsesPanel(QWidget):
         )
         parent_layout.addWidget(section)
         layout = section.content_layout()
-        layout.addWidget(self._intro("Now and then a short cool-white burst on every lamp at once."))
+        layout.addWidget(self._intro("Now and then a short cool-white (or colour) burst on every lamp at once."))
         self.seq_strobe_checkbox = section.toggle
         self.seq_strobe_checkbox.toggled.connect(self._on_sequencer_changed)
         self.seq_strobe_note = section.note
@@ -797,8 +800,8 @@ class PulsesPanel(QWidget):
         )
         self.seq_strobe_brightness_slider = FloatSlider(
             "Strobe brightness", 0.05, 1.0, sq.strobe_brightness, decimals=2,
-            tooltip="White brightness of the flashes (cool white - it lights up fastest). The per-lamp "
-            "white pulse brightness multiplier applies here too.",
+            tooltip="White brightness of the flashes (cool white - it lights up fastest), or with Color "
+            "strobe the colours' brightness. The per-lamp white pulse brightness multiplier applies here too.",
         )
         for w in (
             self.seq_strobe_chance_slider,
@@ -809,6 +812,14 @@ class PulsesPanel(QWidget):
         ):
             w.valueChanged.connect(self._on_sequencer_changed)
             layout.addWidget(w)
+
+        self.seq_strobe_color_checkbox, self.seq_strobe_palette = self._color_strobe_controls(
+            layout, "Color strobe (the palette's colours instead of white)", sq.strobe_color, sq.strobe_palette,
+            "Each flash one of the palette's colours instead of white, dark between the flashes - like the "
+            "Real Time tab's Color strobe. The colours step round the palette by the golden ratio, so no "
+            "two flashes in a row are the same, and each burst starts at a different place. Strobe "
+            "brightness and the brightness wave set how bright they flash; the white LEDs stay off.",
+        )
 
         test_row = QHBoxLayout()
         self.seq_strobe_test_button = QPushButton("Test strobe now")
@@ -894,6 +905,30 @@ class PulsesPanel(QWidget):
         ):
             w.valueChanged.connect(self._on_sequencer_changed)
             layout.addWidget(w)
+
+        self.seq_flash_strobe_color_checkbox, self.seq_flash_strobe_palette = self._color_strobe_controls(
+            layout, "Color (a gradient along the brightness curve)", sq.flash_strobe_color,
+            sq.flash_strobe_palette,
+            "The flashes are colours instead of white: the gradient below from its first colour on the "
+            "first flash to its last colour on the last - so the colour changes as the brightness rises "
+            "and fades (e.g. red to blue: it starts red and dies out blue). Dark between the flashes, the "
+            "white LEDs off. The brightness curve is the same as the white one's.",
+        )
+
+    def _color_strobe_controls(self, layout: QVBoxLayout, label: str, checked: bool, palette, tooltip: str):
+        """A strobe's Color switch and its palette (shown while it's on)."""
+        checkbox = QCheckBox(label)
+        checkbox.setChecked(checked)
+        checkbox.setToolTip(tooltip)
+        editor = PaletteEditor(palette)
+        editor.setToolTip(tooltip)
+        editor.setVisible(checked)
+        checkbox.toggled.connect(editor.setVisible)
+        checkbox.toggled.connect(self._on_sequencer_changed)
+        editor.changed.connect(self._on_sequencer_changed)
+        layout.addWidget(checkbox)
+        layout.addWidget(editor)
+        return checkbox, editor
 
     def _build_color_sweep_controls(self, parent_layout: QVBoxLayout, sq: PulseSequencerConfig) -> None:
         section = CollapsibleSection(
@@ -1163,12 +1198,16 @@ class PulsesPanel(QWidget):
         sq.strobe_duty = self.seq_strobe_duty_slider.value()
         sq.strobe_brightness = self.seq_strobe_brightness_slider.value()
         sq.strobe_wave = self.seq_strobe_wave_combo.currentText()
+        sq.strobe_color = self.seq_strobe_color_checkbox.isChecked()
+        sq.strobe_palette = self.seq_strobe_palette.colors()
         sq.flash_strobe_enabled = self.seq_flash_strobe_checkbox.isChecked()
         sq.flash_strobe_placement = self.seq_flash_strobe_placement_combo.currentText()
         sq.flash_strobe_min_level = self.seq_flash_strobe_level_combo.currentText()
         sq.flash_strobe_chance = self.seq_flash_strobe_chance_slider.value()
         sq.flash_strobe_min_gap_bars = int(round(self.seq_flash_strobe_gap_slider.value()))
         sq.flash_strobe_brightness = self.seq_flash_strobe_brightness_slider.value()
+        sq.flash_strobe_color = self.seq_flash_strobe_color_checkbox.isChecked()
+        sq.flash_strobe_palette = self.seq_flash_strobe_palette.colors()
         sq.color_sweep_enabled = self.seq_sweep_checkbox.isChecked()
         sq.color_sweep_color = self.seq_sweep_color_combo.currentText()
         sq.color_sweep_hue_deg = self.seq_sweep_hue_slider.value()

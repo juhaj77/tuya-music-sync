@@ -148,10 +148,15 @@ def strobe_wave_level(index: int, flashes: int, wave: str) -> float:
     return level
 
 
+# The dimmest a colour strobe's flash gets with the wave on, of its peak.
+COLOR_STROBE_WAVE_FLOOR = 0.5
+
+
 @dataclass(frozen=True)
 class StrobeBurst:
     """A short run of white flashes on top of whatever colour a lamp is
-    showing (the pulse sequencer's strobe). The whole burst is handed to a
+    showing (the pulse sequencer's strobe) - or, with `colors`, of colour
+    flashes with dark in between (a colour strobe). The whole burst is handed to a
     lamp's worker in advance as absolute times, and every lamp gets the same
     ones - so the lamps flash together, each on/off sent the moment it's due
     instead of waiting for the next engine tick or command-rate slot (see
@@ -167,6 +172,29 @@ class StrobeBurst:
     # Per flash, 0..1 of `brightness` - in place of the wave (a flash strobe
     # following the white pulse it replaces). None = the wave.
     levels: Optional[Tuple[float, ...]] = None
+    # Per flash, the colour the RGB LEDs flash (0..1 at full strength,
+    # scaled by brightness_at): a colour strobe - each flash that colour
+    # alone, the white LEDs off, and dark between the flashes. None = white
+    # flashes over the show's colour.
+    colors: Optional[Tuple[Tuple[float, float, float], ...]] = None
+
+    def color_at(self, index: int) -> Optional[Color]:
+        """The colour flash `index` shows (a colour strobe), None for white flashes.
+
+        With the wave a colour flash swells from COLOR_STROBE_WAVE_FLOOR, not
+        from dark: a colour strobe goes dark between its flashes instead of
+        keeping the show's colour, so flashes near dark at its ends would
+        read as the light show cutting out (white flashes keep the colour
+        underneath, so theirs can start from dark)."""
+        if not self.colors:
+            return None
+        r, g, b = self.colors[max(0, min(len(self.colors) - 1, index))]
+        if self.levels:
+            k = self.brightness_at(index)
+        else:
+            wave = strobe_wave_level(index, self.flashes, self.wave)
+            k = self.brightness * (COLOR_STROBE_WAVE_FLOOR + (1.0 - COLOR_STROBE_WAVE_FLOOR) * wave)
+        return Color(r * k, g * k, b * k)
 
     def brightness_at(self, index: int) -> float:
         """White brightness of flash `index`."""

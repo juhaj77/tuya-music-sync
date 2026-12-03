@@ -21,7 +21,7 @@ import pytest
 
 import airam_lights.engine.visualization_engine as ve_module
 from airam_lights.audio.capture import AudioCapture
-from airam_lights.color.models import Color, StrobeBurst, strobe_wave_level
+from airam_lights.color.models import COLOR_STROBE_WAVE_FLOOR, Color, StrobeBurst, strobe_wave_level
 from airam_lights.config.schema import AppConfig, NetworkConfig, PerLampEffect, PulseSequencerConfig
 from airam_lights.effects.pulse_sequencer import STROBE_SUBDIVISIONS, PulseSequencer, strobe_plan, strobe_steps
 from airam_lights.engine.visualization_engine import VisualizationEngine
@@ -838,3 +838,123 @@ def test_flash_strobe_stays_a_plain_flash_without_instant_transitions(monkeypatc
     _run_engine(engine, clock, 12.0)
     assert lamps.strobes == []
     assert any(targets for _, targets in lamps.white_calls)
+
+
+# -- colour strobes ------------------------------------------------------------------------
+
+
+def test_a_colour_burst_flashes_its_colours_at_the_flash_brightness():
+    burst = StrobeBurst(0.0, 0.1, 0.05, 3, 0.5, wave="off", colors=((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
+    assert burst.color_at(0) == Color(0.5, 0.0, 0.0)
+    assert burst.color_at(1) == Color(0.0, 0.0, 0.5)
+    assert burst.color_at(2) == Color(0.0, 0.0, 0.5)  # past the list: its last colour
+    assert StrobeBurst(0.0, 0.1, 0.05, 3, 0.5).color_at(0) is None  # white flashes
+
+
+def test_worker_plays_a_colour_strobe_with_dark_between_and_no_white():
+    device = _FakeDevice()
+    worker = _start_worker(device)
+    colors = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    try:
+        worker.set_target(Color(1.0, 1.0, 1.0))
+        time.sleep(0.1)
+        burst = StrobeBurst(time.perf_counter() + 0.05, 0.1, 0.05, 3, 1.0, colors=colors)
+        worker.start_strobe(burst)
+        time.sleep(0.05 + 3 * 0.1 + 0.1)
+    finally:
+        _stop(worker)
+    played = [(kind, payload) for at, kind, payload in device.sent if at >= burst.start - 0.02]
+    assert [kind for kind, _ in played[:6]] == ["colour"] * 6  # never the white LEDs
+    assert [payload for _, payload in played[:6]] == [
+        (255, 0, 0), (0, 0, 0), (0, 255, 0), (0, 0, 0), (0, 0, 255), (0, 0, 0),
+    ]
+    assert played[-1] == ("colour", (255, 255, 255))  # then back to the show
+    assert worker._strobe is None
+
+
+def test_engine_plays_a_colour_strobe_from_the_palette(monkeypatch):
+    palette = ["#ff0000", "#00ff00", "#0000ff"]
+    engine, clock, lamps = _make_engine(monkeypatch, strobe_color=True, strobe_palette=palette)
+    _run_engine(engine, clock, 20.0)
+    assert len(lamps.strobes) >= 2
+    firsts = set()
+    for _, bursts in lamps.strobes:
+        burst = bursts["a"]
+        assert burst.colors is not None and len(burst.colors) == burst.flashes
+        assert all(b.colors == burst.colors for b in bursts.values())  # every lamp the same colours
+        for a, b in zip(burst.colors, burst.colors[1:]):
+            assert a != b  # never the same colour twice running
+        for rgb in burst.colors:
+            assert max(rgb) == pytest.approx(1.0) and sorted(rgb)[0] == pytest.approx(0.0)  # on the palette's loop
+        firsts.add(burst.colors[0])
+    assert len(firsts) > 1  # each burst starts somewhere else round the palette
+    entries = [e for e in engine.seq_events if e["kind"] == "strobe"]
+    assert entries and entries[-1]["colors"] == lamps.strobes[-1][1]["a"].colors  # on the timeline in its colours
+
+
+def test_a_colour_burst_swells_from_half_brightness_not_from_dark():
+    # Dark between colour flashes: near-dark flashes at the ends would read as the show cutting out.
+    burst = StrobeBurst(0.0, 0.1, 0.05, 9, 0.8, wave="bezier", colors=((1.0, 0.0, 0.0),))
+    reds = [burst.color_at(i).r for i in range(9)]
+    assert max(reds) == pytest.approx(0.8)  # the middle flash at full Strobe brightness
+    assert min(reds) >= 0.8 * COLOR_STROBE_WAVE_FLOOR - 1e-9
+    assert reds[0] < reds[4]  # still a swell
+    assert burst.brightness_at(0) < 0.8 * COLOR_STROBE_WAVE_FLOOR  # white flashes still start from near dark
+
+
+def test_colour_strobes_leave_out_the_lamps_white_multiplier(monkeypatch):
+    engine, clock, lamps = _make_engine(monkeypatch, strobe_color=True, strobe_palette=["#ff0000"])
+    _run_engine(engine, clock, 20.0)
+    assert lamps.strobes
+    bursts = lamps.strobes[-1][1]
+    assert bursts["d"].brightness == bursts["a"].brightness  # "d" has white_pulse_brightness_mult 0.5
+    engine, clock, lamps = _make_engine(monkeypatch)
+    _run_engine(engine, clock, 20.0)
+    bursts = lamps.strobes[-1][1]
+    assert bursts["d"].brightness == pytest.approx(0.5 * bursts["a"].brightness)  # white flashes keep it
+
+
+def test_engine_shows_the_colour_strobe_in_the_preview(monkeypatch):
+    engine, clock, lamps = _make_engine(monkeypatch, strobe_color=True, strobe_palette=["#ff0000"])
+    lit, dark = [], []
+    for _ in range(int(20.0 / TICK)):
+        engine.tick_visual()
+        if lamps.strobes:
+            burst = lamps.strobes[-1][1]["a"]
+            if burst.start <= clock.now < burst.end:
+                (lit if burst.is_on(clock.now) else dark).append(engine.latest_lamp_colors["a"].to_rgb255())
+        clock.now += TICK
+    assert lit and dark
+    assert set(lit) == {(153, 0, 0)}  # red at Strobe brightness 0.6
+    assert set(dark) == {(0, 0, 0)}
+
+
+def test_engine_plays_a_colour_flash_strobe_along_the_gradient(monkeypatch):
+    engine, clock, lamps = _make_flash_engine(monkeypatch)
+    engine.config.sequencer.flash_strobe_color = True
+    engine.config.sequencer.flash_strobe_palette = ["#ff0000", "#0000ff"]
+    _run_engine(engine, clock, 20.0)
+    assert len(lamps.strobes) >= 3
+    for _, bursts in lamps.strobes:
+        for burst in bursts.values():
+            assert burst.colors[0] == pytest.approx((1.0, 0.0, 0.0))  # starts red...
+            assert burst.colors[-1] == pytest.approx((0.0, 0.0, 1.0))  # ...ends blue
+            middle = burst.colors[1]
+            assert middle[0] > 0.0 and middle[2] > 0.0 and middle[1] == 0.0  # blended between...
+            assert max(middle) == pytest.approx(1.0)  # ...at full strength: the curve sets the brightness
+            # Still along the white flash's brightness curve.
+            assert burst.color_at(0).r == pytest.approx(burst.brightness_at(0))
+
+
+def test_colour_strobe_settings_survive_a_save_and_load():
+    cfg = PulseSequencerConfig(
+        strobe_color=True, strobe_palette=["#112233", "#445566"],
+        flash_strobe_color=True, flash_strobe_palette=["#ff0000", "#00ff00", "#0000ff"],
+    )
+    assert PulseSequencerConfig.from_dict(cfg.to_dict()) == cfg
+    defaults = PulseSequencerConfig()
+    assert not defaults.strobe_color and not defaults.flash_strobe_color
+    # A broken palette falls back to the default rather than splitting a string into letters.
+    broken = PulseSequencerConfig.from_dict({"strobe_palette": "#ff0000", "flash_strobe_palette": []})
+    assert broken.strobe_palette == defaults.strobe_palette
+    assert broken.flash_strobe_palette == defaults.flash_strobe_palette

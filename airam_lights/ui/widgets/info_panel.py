@@ -188,6 +188,9 @@ class SequencerTimeline(QWidget):
                 painter.fillRect(QRectF(x, top, w, h), _BG)  # covers a flash strobe underneath
                 painter.setPen(QPen(_STROBE, 1.0))
                 painter.drawRect(QRectF(x, top, w, h))
+                if e.get("colors"):
+                    self._draw_color_flashes(painter, e, x, top, h, scale, x + w)
+                    continue
                 step = max(2.0, scale / 4.0)
                 stripe = x
                 while stripe < x + w:
@@ -220,12 +223,28 @@ class SequencerTimeline(QWidget):
         bottom = top + h
         peak = max(0.25, min(1.0, e["brightness"]))
         on_w = max(1.5, e.get("flash_on", 0.0) * scale)
+        colors = e.get("colors") or ()
         for i, level in enumerate(e.get("levels", ())):
             fx = x + i * e.get("flash_period", 0.0) * scale
             if fx >= end:
                 break
             bar_h = (h - 2) * peak * max(0.08, level)
-            painter.fillRect(QRectF(fx, bottom - 1 - bar_h, min(on_w, end - fx), bar_h), color)
+            fill = QColor.fromRgbF(*colors[min(i, len(colors) - 1)]) if colors else color
+            painter.fillRect(QRectF(fx, bottom - 1 - bar_h, min(on_w, end - fx), bar_h), fill)
+
+    @staticmethod
+    def _draw_color_flashes(painter: QPainter, e: dict, x: float, top: float, h: float, scale: float, end: float) -> None:
+        """A colour strobe on the Strobe lane: each flash a bar in its own colour."""
+        period = e.get("flash_period", 0.0) * scale
+        on_w = max(1.5, e.get("flash_on", 0.0) * scale)
+        colors = e["colors"]
+        if period <= 0.0:
+            return
+        for i, rgb in enumerate(colors):
+            fx = x + i * period
+            if fx >= end:
+                break
+            painter.fillRect(QRectF(fx, top + 1, min(on_w, end - fx), h - 2), QColor.fromRgbF(*rgb))
 
     @staticmethod
     def _draw_white(painter: QPainter, e: dict, x: float, top: float, h: float, scale: float) -> None:

@@ -293,3 +293,20 @@ def test_the_blocks_survive_a_preset_load(window, qapp):
     assert window.tabs.tabText(3) == "Global Effects"
     assert effects.pulses.seq_enabled_checkbox.isEnabled() and effects.pulses.isVisible()
     assert effects.rhythm.isVisible() and effects.overlays.isVisible()
+
+
+def test_the_strobes_color_switch_shows_its_palette_and_sets_the_config(window, qapp):
+    pulses = _effects(window, qapp, "beat_sync").pulses
+    sq = window.controller.config.sequencer
+    for checkbox, editor, flag, palette in (
+        (pulses.seq_strobe_color_checkbox, pulses.seq_strobe_palette, "strobe_color", "strobe_palette"),
+        (pulses.seq_flash_strobe_color_checkbox, pulses.seq_flash_strobe_palette,
+         "flash_strobe_color", "flash_strobe_palette"),
+    ):
+        assert not checkbox.isChecked() and editor.isHidden()
+        checkbox.setChecked(True)
+        assert getattr(sq, flag) and not editor.isHidden()
+        editor.set_colors(["#00ff00", "#ff00ff"], notify=True)
+        assert getattr(sq, palette) == ["#00ff00", "#ff00ff"]
+        checkbox.setChecked(False)
+        assert not getattr(sq, flag) and editor.isHidden()

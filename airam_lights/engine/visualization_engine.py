@@ -51,7 +51,7 @@ from ..dsp.fft_engine import FFTEngine, SpectrumFrame
 from ..effects.band_colors import BandColorsState, BandColorTracker, band_edges
 from ..effects.color_steps import ColorStepsState, ColorStepTracker
 from ..effects.hit_wave import HitWave, WaveColor
-from ..effects.realtime import RealtimeFrame, RealtimeLayer
+from ..effects.realtime import RealtimeFrame, RealtimeLayer, gradient_at, hex_to_rgb, palette_at
 from ..effects.pulse_sequencer import (
     STEPS_PER_BEAT,
     LoudnessTracker,
@@ -1459,8 +1459,12 @@ class VisualizationEngine:
             period = self._beat_clock.period_s
             if period and self._seq_position is not None and not self._strobe_running():
                 delay = (event.step / STEPS_PER_BEAT + event.lead - self._seq_position) * period
-                if self._start_strobe(event.length, delay, period, selected_ids) is not None:
-                    entry = self._log_seq_event(event, length=event.length)
+                burst = self._start_strobe(event.length, delay, period, selected_ids)
+                if burst is not None:
+                    entry = self._log_seq_event(
+                        event, length=event.length, colors=burst.colors,
+                        flash_period=burst.period_s / period, flash_on=burst.on_s / period,
+                    )
                     self._cut_flash_strobes_at(entry["pos"])
             return
         if not cfg.white_pulse_enabled:
@@ -1574,20 +1578,40 @@ class VisualizationEngine:
             return None
         flashes, flash_period, on_s = plan
         start = time.perf_counter() + max(0.0, delay_s)
+        colors = self._strobe_colors(flashes) if sq.strobe_color else None
         bursts: Dict[str, StrobeBurst] = {}
         for device_id in selected_ids:
             effect = self.config.per_lamp_effects.get(device_id)
-            mult = effect.white_pulse_brightness_mult if effect is not None else 1.0
+            # The per-lamp multiplier tames true-white flashes; colour flashes are far dimmer already.
+            mult = effect.white_pulse_brightness_mult if effect is not None and colors is None else 1.0
             bursts[device_id] = StrobeBurst(
-                start, flash_period, on_s, flashes, clip(sq.strobe_brightness * mult), wave=sq.strobe_wave
+                start, flash_period, on_s, flashes, clip(sq.strobe_brightness * mult), wave=sq.strobe_wave,
+                colors=colors,
             )
         self.lamp_manager.start_strobe(bursts)
         self._lamp_strobes.clear()  # the workers drop a flash strobe for this one
         self._strobe_burst = StrobeBurst(
-            start, flash_period, on_s, flashes, clip(sq.strobe_brightness), wave=sq.strobe_wave
+            start, flash_period, on_s, flashes, clip(sq.strobe_brightness), wave=sq.strobe_wave, colors=colors
         )
         self.last_strobe = {"flashes": flashes, "hz": 1.0 / flash_period}
         return self._strobe_burst
+
+    def _strobe_colors(self, flashes: int) -> Tuple[Tuple[float, float, float], ...]:
+        """A colour strobe's flashes (PulseSequencerConfig.strobe_color):
+        round Strobe colours' palette in steps of the golden ratio from a
+        random place - never the same colour twice running, and each burst
+        starting somewhere else (as the Real Time tab's Color strobe)."""
+        palette = [hex_to_rgb(c) for c in self.config.sequencer.strobe_palette] or [(1.0, 1.0, 1.0)]
+        offset = random.random()
+        return tuple(palette_at(palette, offset + i * 0.381966, keep_value=True) for i in range(flashes))
+
+    @staticmethod
+    def _flash_strobe_colors(palette_hex, flashes: int) -> Tuple[Tuple[float, float, float], ...]:
+        """A colour flash strobe's flashes (flash_strobe_color): along the
+        palette as a gradient, its first colour on the first flash and its
+        last on the last - over the white flash's brightness curve."""
+        palette = [hex_to_rgb(c) for c in palette_hex] or [(1.0, 1.0, 1.0)]
+        return tuple(gradient_at(palette, i / max(1, flashes - 1), keep_value=True) for i in range(flashes))
 
     def _start_flash_strobe(self, event: PulseEvent, lamps, cfg, temp: float, shape: tuple) -> bool:
         """Plays a white flash of the group walk as a short strobe on its
@@ -1629,19 +1653,22 @@ class VisualizationEngine:
         peak = cfg.white_pulse_white_brightness * event.brightness * sq.flash_strobe_brightness
         if not lamps:
             return True  # every lamp of the group still busy: no flash either way
+        colors = self._flash_strobe_colors(sq.flash_strobe_palette, flashes) if sq.flash_strobe_color else None
         bursts: Dict[str, StrobeBurst] = {}
         for lamp in lamps:
             effect = self.config.per_lamp_effects.get(lamp)
-            mult = effect.white_pulse_brightness_mult if effect is not None else 1.0
-            bursts[lamp] = StrobeBurst(start, flash_period, on_s, flashes, clip(peak * mult), temp=temp, levels=levels)
+            mult = effect.white_pulse_brightness_mult if effect is not None and colors is None else 1.0  # true white only
+            bursts[lamp] = StrobeBurst(
+                start, flash_period, on_s, flashes, clip(peak * mult), temp=temp, levels=levels, colors=colors
+            )
         self.lamp_manager.start_strobe(bursts)
         self._lamp_strobes.update(bursts)
         # On the info panel's Strobe lane too: each flash at its level of the
-        # white flash's envelope, its times in beats.
+        # white flash's envelope (in its colour, for a colour one), its times in beats.
         self._log_seq_event(
             event, kind="flash_strobe", length=flashes * flash_period / period,
             flash_period=flash_period / period, flash_on=on_s / period, levels=levels,
-            brightness=event.brightness * sq.flash_strobe_brightness,
+            brightness=event.brightness * sq.flash_strobe_brightness, colors=colors,
         )
         return True
 
@@ -1883,22 +1910,33 @@ class VisualizationEngine:
         for lamp, lamp_burst in list(self._lamp_strobes.items()):
             if now >= lamp_burst.end:
                 del self._lamp_strobes[lamp]
-            elif lamp_burst.is_on(now) and lamp in self.latest_lamp_colors:
-                self.latest_lamp_colors[lamp] = WhiteTarget(
-                    lamp_burst.brightness_at(lamp_burst.index_at(now)), lamp_burst.temp,
-                    under=self.latest_lamp_colors[lamp],
-                ).to_preview_color()
+            elif lamp in self.latest_lamp_colors:
+                shown = self._strobe_preview(lamp_burst, now, self.latest_lamp_colors[lamp])
+                if shown is not None:
+                    self.latest_lamp_colors[lamp] = shown
         burst = self._strobe_burst
         if burst is None:
             return
         if now >= burst.end:
             self._strobe_burst = None
-        elif burst.is_on(now):
-            brightness = burst.brightness_at(burst.index_at(now))
+        elif burst.colors or burst.is_on(now):
             self.latest_lamp_colors = {
-                device_id: WhiteTarget(brightness, burst.temp, under=color).to_preview_color()
+                device_id: self._strobe_preview(burst, now, color) or color
                 for device_id, color in self.latest_lamp_colors.items()
             }
+
+    @staticmethod
+    def _strobe_preview(burst: StrobeBurst, now: float, under: Color) -> Optional[Color]:
+        """What a lamp playing `burst` shows at `now` (None = the show's own
+        colour, `under`): a colour strobe its flash's colour or dark, white
+        flashes the white over `under`."""
+        if now < burst.start:
+            return None
+        if burst.colors:
+            return (burst.color_at(burst.index_at(now)) if burst.is_on(now) else None) or Color.black()
+        if burst.is_on(now):
+            return WhiteTarget(burst.brightness_at(burst.index_at(now)), burst.temp, under=under).to_preview_color()
+        return None
 
     def _white_pulse_temp(self, cfg, clock: Optional[ClockBeat], event: Optional[PulseEvent] = None) -> float:
         """Warm (0.0) .. cool (1.0) for a new white flash - see

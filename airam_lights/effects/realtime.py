@@ -112,9 +112,11 @@ def rgb_to_hex(rgb: Sequence[float]) -> str:
     return "#" + "".join(f"{round(clip(c) * 255):02x}" for c in rgb[:3])
 
 
-def palette_at(palette: Sequence[RGB], p: float) -> RGB:
+def palette_at(palette: Sequence[RGB], p: float, keep_value: bool = False) -> RGB:
     """The palette as a loop: `p` 0..1 goes round it once, from the first
-    colour through the others and back to the first."""
+    colour through the others and back to the first. `keep_value`: a blend
+    of two colours as bright as they are (red to blue through a full purple,
+    not one at half strength) - for flashes, whose brightness is set apart."""
     n = len(palette)
     if n == 0:
         return (1.0, 1.0, 1.0)
@@ -124,15 +126,20 @@ def palette_at(palette: Sequence[RGB], p: float) -> RGB:
     i = int(p) % n
     f = p - int(p)
     a, b = palette[i], palette[(i + 1) % n]
-    return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
+    rgb = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
+    top = max(rgb)
+    if keep_value and top > 1e-6:
+        k = (max(a) + (max(b) - max(a)) * f) / top
+        rgb = (rgb[0] * k, rgb[1] * k, rgb[2] * k)
+    return rgb
 
 
-def gradient_at(palette: Sequence[RGB], u: float) -> RGB:
+def gradient_at(palette: Sequence[RGB], u: float, keep_value: bool = False) -> RGB:
     """The palette as a gradient with two ends: `u` 0 is the first colour, 1 the last."""
     n = len(palette)
     if n < 2:
         return palette_at(palette, 0.0)
-    return palette_at(palette, clip(u) * (n - 1) / n)
+    return palette_at(palette, clip(u) * (n - 1) / n, keep_value)
 
 
 def _smooth(t: float) -> float:

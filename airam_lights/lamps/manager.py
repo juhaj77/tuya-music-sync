@@ -336,6 +336,16 @@ class LampWorker(threading.Thread):
         if color is None:
             color = self._last_sent_color or Color.black()
         try:
+            if burst.colors:
+                # A colour strobe: the flash's own colour, dark in between - the show's colour isn't kept.
+                color = (burst.color_at(index) if on else None) or Color.black()
+                self.device.set_color(*color.to_rgb255_exact(), wait_for_ack=False, transition="direct")
+                self._log_send("colour", color.to_hsv(), reported=False)
+                self.shown_color = color
+                self._last_sent_color = color
+                self._last_sent_white = None
+                self._on_send_success()
+                return True
             rgb = color.to_rgb255_exact()
             if on:
                 self.device.set_white(

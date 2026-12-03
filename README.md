@@ -893,6 +893,10 @@ clean. Needs *Lamp transitions* `direct` or `smooth`.
 - **Strobe on-time** (share of each flash the white is on), **Strobe brightness**, and
   **Strobe brightness wave** - `off` (all equal), `linear` or `bezier` (the burst swells from
   dark to full in the middle and back).
+- **Color strobe** - the flashes are colours instead of white, dark in between (like the
+  Real Time tab's *Color strobe*): each flash a colour of the palette under the switch,
+  stepping round it so no two in a row are the same. *Strobe brightness* and the wave set
+  how bright they flash; the white LEDs stay off.
 - **Test strobe now** plays one burst on the selected lamps right away.
 
 > Flashing light at these rates can trigger seizures in people with photosensitive
@@ -912,6 +916,10 @@ the bar line), and its flashes **follow that white flash's brightness curve** - 
 are the strobe's; a flash too short for two strobe flashes stays plain. The all-lamps
 strobe always wins: none starts once it's announced, and one running is cut short when it
 begins. Needs *Lamp transitions* `direct` or `smooth`.
+
+**Color** turns its flashes into colours, dark in between: the gradient under the switch
+runs from its first colour on the first flash to its last on the last, so the colour
+changes along the brightness curve - red to blue starts red and dies out blue.
 
 #### Color sweep
 
@@ -1094,7 +1102,8 @@ the [Visualizer tab](#visualizer-tab)):
     group number, gold outline = every lamp, yellow = played as a flash strobe;
   - **Dark** pulses;
   - **Strobe** - bursts in cyan, flash strobes in yellow (each flash as tall as the white
-    curve at that moment; a strobe drawn over one is the one that took over);
+    curve at that moment; a strobe drawn over one is the one that took over); colour
+    strobes show each flash in its own colour;
   - **Sweep** - colour sweeps in their colour, dark sweeps as a black bar edged in purple.
 
   Grey lines are bar lines, the golden one a phrase start. Below: the patterns playing now

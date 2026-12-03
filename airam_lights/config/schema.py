@@ -1287,6 +1287,15 @@ class PulseSequencerConfig:
     # swells over the burst - from dark up to strobe_brightness in the middle
     # and back to dark - see color.models.strobe_wave_level.
     strobe_wave: str = "off"
+    # Color strobe: the flashes are colours instead of white - each one a
+    # colour of strobe_palette (stepping round it by the golden ratio, so
+    # never the same twice running, as the Real Time tab's Color strobe),
+    # dark between the flashes, the white LEDs off. Strobe brightness and
+    # the wave set how bright each colour flashes - the wave from half
+    # brightness, not from dark (COLOR_STROBE_WAVE_FLOOR) - and the lamps'
+    # white_pulse_brightness_mult doesn't apply (it's for true white).
+    strobe_color: bool = False
+    strobe_palette: List[str] = field(default_factory=lambda: ["#ff2d95", "#7a2bff", "#00e5ff"])  # "#rrggbb", 1..6
     # Flash strobe: now and then one of the group walk's white flashes is
     # played as a short strobe on just that group instead - so a strobe shows
     # up along the way as the white walks round the room (with several white
@@ -1305,6 +1314,13 @@ class PulseSequencerConfig:
     flash_strobe_min_gap_bars: int = 2  # never two closer than this many bars (0 = no minimum)
     flash_strobe_min_level: str = "groove"  # only when the music is at least this loud - see LEVELS
     flash_strobe_brightness: float = 1.0  # times the brightness of the white flash it replaces
+    # Color: the flash strobe's flashes are colours instead of white, along
+    # flash_strobe_palette as a gradient from its first colour (the first
+    # flash) to its last (the last flash) - over the white flash's
+    # brightness curve, e.g. red rising and fading out into blue. Dark
+    # between the flashes, the white LEDs off.
+    flash_strobe_color: bool = False
+    flash_strobe_palette: List[str] = field(default_factory=lambda: ["#ff0000", "#0000ff"])  # "#rrggbb", 1..6
     # Color sweep: now and then a colour of its own (color_sweep_hue_deg, or
     # with color_sweep_color "dynamic" a bright one picked per sweep)
     # runs once round the lamps in Chase order (PerLampEffect.chase_order),
@@ -1365,7 +1381,11 @@ class PulseSequencerConfig:
         kwargs = {}
         for name, default in asdict(defaults).items():
             value = d.get(name, default)
-            kwargs[name] = type(default)(value) if value is not None else default
+            if isinstance(default, list):  # a palette: "#rrggbb" colours, 1..6
+                colors = [str(c) for c in (value if isinstance(value, list) else []) if isinstance(c, str)][:6]
+                kwargs[name] = colors or default
+            else:
+                kwargs[name] = type(default)(value) if value is not None else default
         return cls(**kwargs)
 
 
