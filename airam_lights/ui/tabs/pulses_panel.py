@@ -907,12 +907,12 @@ class PulsesPanel(QWidget):
             layout.addWidget(w)
 
         self.seq_flash_strobe_color_checkbox, self.seq_flash_strobe_palette = self._color_strobe_controls(
-            layout, "Color (a gradient along the brightness curve)", sq.flash_strobe_color,
+            layout, "Color (a gradient from first to last flash)", sq.flash_strobe_color,
             sq.flash_strobe_palette,
             "The flashes are colours instead of white: the gradient below from its first colour on the "
-            "first flash to its last colour on the last - so the colour changes as the brightness rises "
-            "and fades (e.g. red to blue: it starts red and dies out blue). Dark between the flashes, the "
-            "white LEDs off. The brightness curve is the same as the white one's.",
+            "first flash to its last colour on the last (e.g. red to blue: it starts red and ends blue). "
+            "Every colour flash at full strength (times Flash strobe brightness), not along the white "
+            "flash's brightness curve. Dark between the flashes, the white LEDs off.",
         )
 
     def _color_strobe_controls(self, layout: QVBoxLayout, label: str, checked: bool, palette, tooltip: str):

@@ -918,8 +918,9 @@ strobe always wins: none starts once it's announced, and one running is cut shor
 begins. Needs *Lamp transitions* `direct` or `smooth`.
 
 **Color** turns its flashes into colours, dark in between: the gradient under the switch
-runs from its first colour on the first flash to its last on the last, so the colour
-changes along the brightness curve - red to blue starts red and dies out blue.
+runs from its first colour on the first flash to its last on the last - red to blue starts
+red and ends blue. Colour flashes don't follow the brightness curve: every one is at full
+strength (times *Flash strobe brightness*), as long as the white flash would last.
 
 #### Color sweep
 

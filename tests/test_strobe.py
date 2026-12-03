@@ -942,8 +942,20 @@ def test_engine_plays_a_colour_flash_strobe_along_the_gradient(monkeypatch):
             middle = burst.colors[1]
             assert middle[0] > 0.0 and middle[2] > 0.0 and middle[1] == 0.0  # blended between...
             assert max(middle) == pytest.approx(1.0)  # ...at full strength: the curve sets the brightness
-            # Still along the white flash's brightness curve.
-            assert burst.color_at(0).r == pytest.approx(burst.brightness_at(0))
+            # Every colour flash at full strength, not along the white flash's brightness curve.
+            for i in range(burst.flashes):
+                assert max(burst.color_at(i).r, burst.color_at(i).g, burst.color_at(i).b) == pytest.approx(0.75)  # Flash strobe brightness
+    entries = [e for e in engine.seq_events if e["kind"] == "flash_strobe"]
+    assert entries and all(level == 1.0 for level in entries[-1]["levels"])  # full bars on the timeline
+
+
+def test_a_white_flash_strobe_still_follows_the_brightness_curve(monkeypatch):
+    engine, clock, lamps = _make_flash_engine(monkeypatch)
+    _run_engine(engine, clock, 20.0)
+    assert lamps.strobes
+    burst = next(iter(lamps.strobes[-1][1].values()))
+    levels = [burst.brightness_at(i) for i in range(burst.flashes)]
+    assert min(levels) < max(levels)
 
 
 def test_colour_strobe_settings_survive_a_save_and_load():

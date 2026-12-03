@@ -1316,9 +1316,10 @@ class PulseSequencerConfig:
     flash_strobe_brightness: float = 1.0  # times the brightness of the white flash it replaces
     # Color: the flash strobe's flashes are colours instead of white, along
     # flash_strobe_palette as a gradient from its first colour (the first
-    # flash) to its last (the last flash) - over the white flash's
-    # brightness curve, e.g. red rising and fading out into blue. Dark
-    # between the flashes, the white LEDs off.
+    # flash) to its last (the last flash), e.g. red into blue, over as long
+    # as the white flash would last. Every flash at full strength (times
+    # flash_strobe_brightness), not along the white flash's brightness
+    # curve - that was too dim. Dark between the flashes, the white LEDs off.
     flash_strobe_color: bool = False
     flash_strobe_palette: List[str] = field(default_factory=lambda: ["#ff0000", "#0000ff"])  # "#rrggbb", 1..6
     # Color sweep: now and then a colour of its own (color_sweep_hue_deg, or

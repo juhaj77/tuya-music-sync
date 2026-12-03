@@ -1654,6 +1654,12 @@ class VisualizationEngine:
         if not lamps:
             return True  # every lamp of the group still busy: no flash either way
         colors = self._flash_strobe_colors(sq.flash_strobe_palette, flashes) if sq.flash_strobe_color else None
+        if colors is not None:
+            # A colour flash strobe flashes at full strength all the way (only
+            # Flash strobe brightness scales it): along the white flash's curve,
+            # and dark between the flashes, it was too dim. White follows the curve.
+            levels = (1.0,) * flashes
+            peak = sq.flash_strobe_brightness
         bursts: Dict[str, StrobeBurst] = {}
         for lamp in lamps:
             effect = self.config.per_lamp_effects.get(lamp)
@@ -1668,7 +1674,8 @@ class VisualizationEngine:
         self._log_seq_event(
             event, kind="flash_strobe", length=flashes * flash_period / period,
             flash_period=flash_period / period, flash_on=on_s / period, levels=levels,
-            brightness=event.brightness * sq.flash_strobe_brightness, colors=colors,
+            brightness=peak if colors is not None else event.brightness * sq.flash_strobe_brightness,
+            colors=colors,
         )
         return True
 
