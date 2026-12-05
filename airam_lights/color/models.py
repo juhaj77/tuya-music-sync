@@ -177,6 +177,13 @@ class StrobeBurst:
     # alone, the white LEDs off, and dark between the flashes. None = white
     # flashes over the show's colour.
     colors: Optional[Tuple[Tuple[float, float, float], ...]] = None
+    # Per flash, the seconds it's on - in place of on_s (the strobe's
+    # accents: a strong flash held longer, on into the slots after it, a
+    # weak one cut short). 0 = a rest: that flash isn't played (too faint
+    # to show, or its slot taken by the flash before it holding on). Never
+    # overlapping: each ends at least a command interval before the next
+    # one starts. None = on_s for every flash.
+    lengths: Optional[Tuple[float, ...]] = None
 
     def color_at(self, index: int) -> Optional[Color]:
         """The colour flash `index` shows (a colour strobe), None for white flashes.
@@ -203,23 +210,47 @@ class StrobeBurst:
         return self.brightness * strobe_wave_level(index, self.flashes, self.wave)
 
     def index_at(self, now: float) -> int:
-        """Which flash `now` falls in (clamped to the burst)."""
+        """Which flash `now` falls in (clamped to the burst) - with `lengths`,
+        the last one played by then (a held flash runs on over the rests after it)."""
         if self.period_s <= 0.0:
             return 0
-        return max(0, min(self.flashes - 1, int((now - self.start) // self.period_s)))
+        index = max(0, min(self.flashes - 1, int((now - self.start) // self.period_s)))
+        if self.lengths is not None:
+            played = next((i for i in range(index, -1, -1) if self.sounds(i)), None)
+            if played is not None:
+                return played
+        return index
+
+    def on_length(self, index: int) -> float:
+        """How long flash `index` is on (0 = a rest)."""
+        if self.lengths is None:
+            return self.on_s
+        return self.lengths[max(0, min(len(self.lengths) - 1, index))] if self.lengths else 0.0
+
+    def sounds(self, index: int) -> bool:
+        """Whether flash `index` is played (not a rest)."""
+        return self.on_length(index) > 0.0
 
     def on_time(self, index: int) -> float:
         return self.start + index * self.period_s
 
     def off_time(self, index: int) -> float:
-        return self.on_time(index) + self.on_s
+        return self.on_time(index) + self.on_length(index)
 
     @property
     def end(self) -> float:
         """When the last flash turns off."""
-        return self.off_time(max(0, self.flashes - 1))
+        last = max(0, self.flashes - 1)
+        if self.lengths is not None:
+            last = next((i for i in range(last, -1, -1) if self.sounds(i)), None)
+            if last is None:
+                return self.start  # nothing played
+        return self.off_time(last)
 
     def is_on(self, now: float) -> bool:
         if self.flashes <= 0 or self.period_s <= 0.0 or now < self.start or now >= self.end:
             return False
-        return (now - self.start) % self.period_s < self.on_s
+        if self.lengths is None:
+            return (now - self.start) % self.period_s < self.on_s
+        index = self.index_at(now)
+        return self.sounds(index) and self.on_time(index) <= now < self.off_time(index)

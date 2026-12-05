@@ -819,6 +819,7 @@ def test_the_status_line_shows_the_charge_and_the_last_step(window):
     cmt._refresh_steps_status()
     assert cmt.steps_status_label.text() == ""
     controller.config.color_mapping.mode = "color_steps"
+    controller.config.color_mapping.color_steps.step_on = "beat"
     cmt._refresh_steps_status()
     assert "runs while" in cmt.steps_status_label.text()
     controller.engine.running = True

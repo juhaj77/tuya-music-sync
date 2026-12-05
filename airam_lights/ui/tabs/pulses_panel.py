@@ -41,6 +41,9 @@ from ...effects.pulse_sequencer import (
     FLASH_STROBE_PLACEMENTS,
     GROUP_WALKS,
     LEVELS,
+    STROBE_ACCENTS,
+    STROBE_COLOR_FLOWS,
+    STROBE_COLOR_STARTS,
     STROBE_PLACEMENTS,
     WHITE_PATTERNS,
 )
@@ -450,8 +453,11 @@ class PulsesPanel(QWidget):
         set_active(
             [self.seq_strobe_placement_combo, self.seq_strobe_level_combo, self.seq_strobe_chance_slider,
              self.seq_strobe_gap_slider, self.seq_strobe_length_combo, self.seq_strobe_wave_combo,
+             self.seq_strobe_accents_combo, self.seq_strobe_accent_brightness_slider,
+             self.seq_strobe_accent_length_slider,
              self.seq_strobe_brightness_slider, self.seq_strobe_test_button, self.seq_strobe_color_checkbox,
-             self.seq_strobe_palette],
+             self.seq_strobe_palette, self.seq_strobe_flow_combo, self.seq_strobe_color_beats_combo,
+             self.seq_strobe_color_glide_slider, self.seq_strobe_color_start_combo],
             extras and direct and sq.strobe_enabled,
             extras_off or (not_direct if not direct else "The strobe is off."),
         )
@@ -773,6 +779,7 @@ class PulsesPanel(QWidget):
         for combo in (self.seq_strobe_placement_combo, self.seq_strobe_level_combo, self.seq_strobe_wave_combo):
             combo.currentTextChanged.connect(self._on_sequencer_changed)
         self.seq_strobe_length_combo.currentIndexChanged.connect(self._on_sequencer_changed)
+        self._build_strobe_accent_controls(layout, sq)
 
         self.seq_strobe_chance_slider = FloatSlider(
             "Strobe chance", 0.0, 1.0, sq.strobe_chance, decimals=2,
@@ -816,10 +823,11 @@ class PulsesPanel(QWidget):
         self.seq_strobe_color_checkbox, self.seq_strobe_palette = self._color_strobe_controls(
             layout, "Color strobe (the palette's colours instead of white)", sq.strobe_color, sq.strobe_palette,
             "Each flash one of the palette's colours instead of white, dark between the flashes - like the "
-            "Real Time tab's Color strobe. The colours step round the palette by the golden ratio, so no "
-            "two flashes in a row are the same, and each burst starts at a different place. Strobe "
-            "brightness and the brightness wave set how bright they flash; the white LEDs stay off.",
+            "Real Time tab's Color strobe. Color flow below decides the order: a new colour every flash, or "
+            "round the palette in time with the beat. Strobe brightness and the brightness wave set how "
+            "bright they flash; the white LEDs stay off.",
         )
+        self._build_strobe_color_flow_controls(layout, sq)
 
         test_row = QHBoxLayout()
         self.seq_strobe_test_button = QPushButton("Test strobe now")
@@ -914,6 +922,102 @@ class PulsesPanel(QWidget):
             "Every colour flash at full strength (times Flash strobe brightness), not along the white "
             "flash's brightness curve. Dark between the flashes, the white LEDs off.",
         )
+
+    def _build_strobe_accent_controls(self, layout: QVBoxLayout, sq: PulseSequencerConfig) -> None:
+        """The strobe's accents and (shown while they're on) how much they
+        change the brightness and the length of the flashes."""
+        self.seq_strobe_accents_combo = labeled_combo(
+            layout, "Strobe accents:", STROBE_ACCENTS, sq.strobe_accents,
+            "Makes some flashes stand out, in time with the music, so a long burst isn't one even rattle. "
+            "off: every flash alike. meter: the beats stand out from the 16ths between them, the bar's "
+            "first beat most, then its middle beat, the other beats, the 'ands'. groove: where the music "
+            "itself has been hitting in the last bars - the kick, the snare, the hats - so the strobe plays "
+            "along with the rhythm (the meter until a bar of it has been heard). On top of the brightness wave.",
+        )
+        self.seq_strobe_accent_box = QWidget()
+        accent_layout = QVBoxLayout(self.seq_strobe_accent_box)
+        accent_layout.setContentsMargins(0, 0, 0, 0)
+        self.seq_strobe_accent_brightness_slider = FloatSlider(
+            "Accent brightness", 0.0, 1.0, sq.strobe_accent_brightness, decimals=2,
+            tooltip="How much dimmer the weak flashes are than the accented ones. 0 = all equally bright, "
+            "0.5 = the weakest at half brightness, 1 = the weakest left out altogether - only the accents "
+            "flash (with groove: only where the music hits).",
+        )
+        self.seq_strobe_accent_length_slider = FloatSlider(
+            "Accent length", 0.0, 1.0, sq.strobe_accent_length, decimals=2,
+            tooltip="How much longer the accented flashes stay on and how much shorter the weak ones are. "
+            "0 = all as long as Strobe on-time says. Higher = a strong flash holds on into the next flash's "
+            "place (on the bar's first beat up to two flashes long - an 8th among 16ths), while the weak "
+            "ones are cut to the shortest the lamps take. A flash never holds on over one at least as "
+            "strong, and always leaves the lamps a command interval before the next.",
+        )
+        for slider in (self.seq_strobe_accent_brightness_slider, self.seq_strobe_accent_length_slider):
+            slider.valueChanged.connect(self._on_sequencer_changed)
+            accent_layout.addWidget(slider)
+        layout.addWidget(self.seq_strobe_accent_box)
+        self.seq_strobe_accent_box.setVisible(sq.strobe_accents != "off")
+        self.seq_strobe_accents_combo.currentTextChanged.connect(
+            lambda text: self.seq_strobe_accent_box.setVisible(text != "off")
+        )
+        self.seq_strobe_accents_combo.currentTextChanged.connect(self._on_sequencer_changed)
+
+    def _build_strobe_color_flow_controls(self, layout: QVBoxLayout, sq: PulseSequencerConfig) -> None:
+        """The colour strobe's Color flow (shown while Color strobe is on) and,
+        for the "beat" flow, its pace, glide and starting point."""
+        self.seq_strobe_flow_box = QWidget()
+        flow_layout = QVBoxLayout(self.seq_strobe_flow_box)
+        flow_layout.setContentsMargins(0, 0, 0, 0)
+        self.seq_strobe_flow_combo = labeled_combo(
+            flow_layout, "Color flow:", STROBE_COLOR_FLOWS, sq.strobe_color_flow,
+            "How the colours follow one another. jump: a new colour every flash, stepping round the palette "
+            "by the golden ratio, so no two in a row are the same and each burst starts somewhere else. "
+            "beat: round the palette in order, in time with the music - like the colour flash strobe's "
+            "gradient, but paced by the beat: the next colour lands on the beat grid (Next color every), "
+            "and Color glide says how smoothly it gets there.",
+        )
+        self.seq_strobe_flow_beat_box = QWidget()
+        beat_layout = QVBoxLayout(self.seq_strobe_flow_beat_box)
+        beat_layout.setContentsMargins(0, 0, 0, 0)
+        every_row = QHBoxLayout()
+        every_row.addWidget(QLabel("Next color every:"))
+        self.seq_strobe_color_beats_combo = choice_combo(
+            [(0.25, "1/4 beat"), (0.5, "half a beat"), (1.0, "1 beat"), (2.0, "2 beats"), (4.0, "4 beats")],
+            sq.strobe_color_beats,
+            "How fast the colour moves round the palette: the next colour lands this often, counted from "
+            "the burst's first flash (which sits on the beat grid). 1/4 beat with 16th-note flashes = every "
+            "flash the next colour, in order. Longer than the burst = it only gets part of the way - with "
+            "Each burst starts 'continue' the next burst goes on from there.",
+        )
+        every_row.addWidget(self.seq_strobe_color_beats_combo)
+        every_row.addStretch(1)
+        beat_layout.addLayout(every_row)
+        self.seq_strobe_color_glide_slider = FloatSlider(
+            "Color glide", 0.0, 1.0, sq.strobe_color_glide, decimals=2,
+            tooltip="How the colour gets to the next one. 0 = it holds and changes on the beat in one step - "
+            "the most rhythmic. 1 = it flows evenly all the time, every flash a little further along (like "
+            "the colour flash strobe's gradient). In between: it holds, then blends over the last part of "
+            "the step, landing on the next colour right on the beat.",
+        )
+        beat_layout.addWidget(self.seq_strobe_color_glide_slider)
+        self.seq_strobe_color_start_combo = labeled_combo(
+            beat_layout, "Each burst starts:", STROBE_COLOR_STARTS, sq.strobe_color_start,
+            "continue: where the last burst left off, so the bursts keep walking round the palette over the "
+            "song. first: every burst starts from the palette's first colour - the same run each time, e.g. "
+            "red into blue.",
+        )
+        flow_layout.addWidget(self.seq_strobe_flow_beat_box)
+        layout.addWidget(self.seq_strobe_flow_box)
+
+        self.seq_strobe_flow_box.setVisible(sq.strobe_color)
+        self.seq_strobe_flow_beat_box.setVisible(sq.strobe_color_flow == "beat")
+        self.seq_strobe_color_checkbox.toggled.connect(self.seq_strobe_flow_box.setVisible)
+        self.seq_strobe_flow_combo.currentTextChanged.connect(
+            lambda text: self.seq_strobe_flow_beat_box.setVisible(text == "beat")
+        )
+        for combo in (self.seq_strobe_flow_combo, self.seq_strobe_color_start_combo):
+            combo.currentTextChanged.connect(self._on_sequencer_changed)
+        self.seq_strobe_color_beats_combo.currentIndexChanged.connect(self._on_sequencer_changed)
+        self.seq_strobe_color_glide_slider.valueChanged.connect(self._on_sequencer_changed)
 
     def _color_strobe_controls(self, layout: QVBoxLayout, label: str, checked: bool, palette, tooltip: str):
         """A strobe's Color switch and its palette (shown while it's on)."""
@@ -1198,8 +1302,15 @@ class PulsesPanel(QWidget):
         sq.strobe_duty = self.seq_strobe_duty_slider.value()
         sq.strobe_brightness = self.seq_strobe_brightness_slider.value()
         sq.strobe_wave = self.seq_strobe_wave_combo.currentText()
+        sq.strobe_accents = self.seq_strobe_accents_combo.currentText()
+        sq.strobe_accent_brightness = self.seq_strobe_accent_brightness_slider.value()
+        sq.strobe_accent_length = self.seq_strobe_accent_length_slider.value()
         sq.strobe_color = self.seq_strobe_color_checkbox.isChecked()
         sq.strobe_palette = self.seq_strobe_palette.colors()
+        sq.strobe_color_flow = self.seq_strobe_flow_combo.currentText()
+        sq.strobe_color_beats = self.seq_strobe_color_beats_combo.currentData()
+        sq.strobe_color_glide = self.seq_strobe_color_glide_slider.value()
+        sq.strobe_color_start = self.seq_strobe_color_start_combo.currentText()
         sq.flash_strobe_enabled = self.seq_flash_strobe_checkbox.isChecked()
         sq.flash_strobe_placement = self.seq_flash_strobe_placement_combo.currentText()
         sq.flash_strobe_min_level = self.seq_flash_strobe_level_combo.currentText()

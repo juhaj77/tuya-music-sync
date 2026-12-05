@@ -134,6 +134,20 @@ def palette_at(palette: Sequence[RGB], p: float, keep_value: bool = False) -> RG
     return rgb
 
 
+def palette_steps_at(palette: Sequence[RGB], steps: float, glide: float, keep_value: bool = False) -> RGB:
+    """The palette as a loop walked colour by colour: `steps` counts the
+    colours passed (0 = the first, 1 = the second, len(palette) = the first
+    again). Each colour holds, then blends into the next over the last
+    `glide` share of its step - 0 = it changes in one go when the step is
+    up, 1 = it blends all the way (the same as palette_at)."""
+    n = len(palette)
+    whole = math.floor(steps + 1e-6)  # a step reached in float sums (3 x 1/3) counts as reached
+    glide = clip(glide)
+    into = max(0.0, steps - whole)
+    blend = clip((into - (1.0 - glide)) / glide) if glide > 1e-6 else 0.0
+    return palette_at(palette, (whole + blend) / max(1, n), keep_value)
+
+
 def gradient_at(palette: Sequence[RGB], u: float, keep_value: bool = False) -> RGB:
     """The palette as a gradient with two ends: `u` 0 is the first colour, 1 the last."""
     n = len(palette)

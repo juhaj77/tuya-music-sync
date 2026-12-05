@@ -292,8 +292,10 @@ class LampWorker(threading.Thread):
             if not self._strobe_allowed():
                 return
             for index in range(burst.flashes):
+                if not burst.sounds(index):
+                    continue  # a rest (an accent left it out, or the flash before holds on over it)
                 on_at, off_at = burst.on_time(index), burst.off_time(index)
-                if time.perf_counter() > on_at + 0.5 * burst.on_s:
+                if time.perf_counter() > on_at + 0.5 * burst.on_length(index):
                     continue
                 if not self._sleep_until(on_at):
                     return

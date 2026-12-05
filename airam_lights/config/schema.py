@@ -1287,6 +1287,17 @@ class PulseSequencerConfig:
     # swells over the burst - from dark up to strobe_brightness in the middle
     # and back to dark - see color.models.strobe_wave_level.
     strobe_wave: str = "off"
+    # Accents (see pulse_sequencer.STROBE_ACCENTS / accent_strobe): what
+    # makes some flashes stand out - "meter" the beats over the 16ths
+    # between them (the bar's first beat strongest), "groove" where the
+    # music itself has been hitting in the last bars; "off" = every flash
+    # alike. strobe_accent_brightness: how much dimmer the weak flashes are
+    # (1 = the weakest left out). strobe_accent_length: how much the strong
+    # ones hold on longer (into the next flash's slot) and the weak ones
+    # are cut short. On top of the brightness wave.
+    strobe_accents: str = "off"
+    strobe_accent_brightness: float = 0.6
+    strobe_accent_length: float = 0.5
     # Color strobe: the flashes are colours instead of white - each one a
     # colour of strobe_palette (stepping round it by the golden ratio, so
     # never the same twice running, as the Real Time tab's Color strobe),
@@ -1296,6 +1307,21 @@ class PulseSequencerConfig:
     # white_pulse_brightness_mult doesn't apply (it's for true white).
     strobe_color: bool = False
     strobe_palette: List[str] = field(default_factory=lambda: ["#ff2d95", "#7a2bff", "#00e5ff"])  # "#rrggbb", 1..6
+    # How the colour strobe's colours follow one another (see
+    # pulse_sequencer.STROBE_COLOR_FLOWS): "jump" = the golden-ratio steps
+    # above; "beat" = round the palette in order, in time with the music -
+    # like the colour flash strobe's gradient, but paced by the beat: the
+    # next colour lands every strobe_color_beats beats (counted from the
+    # burst's first flash, which sits on the grid), and strobe_color_glide
+    # is the share of each step spent blending into it (0 = it changes on
+    # the beat in one go, 1 = it flows evenly all the time).
+    # strobe_color_start "continue": a burst picks up where the last one
+    # left off, so the bursts keep walking round the palette over the song;
+    # "first": every burst starts from the palette's first colour.
+    strobe_color_flow: str = "jump"
+    strobe_color_beats: float = 1.0  # 0.25, 0.5, 1, 2 or 4
+    strobe_color_glide: float = 0.5
+    strobe_color_start: str = "continue"  # see pulse_sequencer.STROBE_COLOR_STARTS
     # Flash strobe: now and then one of the group walk's white flashes is
     # played as a short strobe on just that group instead - so a strobe shows
     # up along the way as the white walks round the room (with several white
@@ -1635,6 +1661,7 @@ class AppConfig:
             "group_switch": cfg.group_switch,
             "white_chase": cfg.white_chase,
             "network": cfg.network,
+            "realtime": cfg.realtime,
         }
 
         def apply(target, values: dict, path: str) -> None:

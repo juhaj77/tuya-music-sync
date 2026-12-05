@@ -33,7 +33,7 @@ from typing import Deque, Dict, Optional, Set, Tuple
 
 from ..audio.capture import AudioCapture
 from ..color.mapping import ColorMappingEngine
-from ..color.models import Color, StrobeBurst, WhiteTarget, clip, lerp
+from ..color.models import COLOR_STROBE_WAVE_FLOOR, Color, StrobeBurst, WhiteTarget, clip, lerp, strobe_wave_level
 from ..config.schema import INSTANT_TRANSITIONS, AppConfig
 from ..diagnostics.metrics import RateCounter
 from ..dsp.bands import band_energy, spectral_centroid_hz
@@ -48,20 +48,23 @@ from ..effects.chase import (
     spread_positions,
 )
 from ..dsp.fft_engine import FFTEngine, SpectrumFrame
+from ..dsp.groove import GrooveMemory
 from ..effects.band_colors import BandColorsState, BandColorTracker, band_edges
 from ..effects.color_steps import ColorStepsState, ColorStepTracker
 from ..effects.hit_wave import HitWave, WaveColor
-from ..effects.realtime import RealtimeFrame, RealtimeLayer, gradient_at, hex_to_rgb, palette_at
+from ..effects.realtime import RealtimeFrame, RealtimeLayer, gradient_at, hex_to_rgb, palette_at, palette_steps_at
 from ..effects.pulse_sequencer import (
     STEPS_PER_BEAT,
     LoudnessTracker,
     PulseEvent,
     PulseSequencer,
+    accent_strobe,
     dynamic_sweep_hue,
     light_share,
     metric_weight,
     phrase_progress,
     pulse_envelope,
+    strobe_accent_weights,
     strobe_plan,
     strobe_steps,
 )
@@ -338,6 +341,11 @@ class VisualizationEngine:
         # Per lamp mid white flash: how far into it (see _under_white).
         self._under_white_fraction: Dict[str, float] = {}
         self._strobe_burst: Optional[StrobeBurst] = None
+        # Where a colour strobe's "beat" colour flow left off, in palette
+        # steps (see _strobe_colors) - the next burst picks up from there.
+        self._strobe_color_steps = 0.0
+        # Where in the bar the music hits, for the strobe's "groove" accents.
+        self._groove = GrooveMemory()
         # Flash strobes (PulseSequencerConfig.flash_strobe_enabled) still
         # playing, per lamp - for the preview, and so no white flash lands
         # on a lamp in the middle of one.
@@ -1419,6 +1427,9 @@ class VisualizationEngine:
             for entry in self.seq_events:
                 entry["pos"] += position - last
         self._seq_position = position
+        sq = self.config.sequencer
+        if sq.strobe_enabled and sq.strobe_accents == "groove":
+            self._learn_groove(frame, position)
         loudness = band_energy(frame, 20.0, 16000.0)
         if self.config.sequencer.walk_positions == "chase_order":
             self._seq_groups = get_chase_groups(self.config.per_lamp_effects, selected_ids)
@@ -1459,11 +1470,14 @@ class VisualizationEngine:
             period = self._beat_clock.period_s
             if period and self._seq_position is not None and not self._strobe_running():
                 delay = (event.step / STEPS_PER_BEAT + event.lead - self._seq_position) * period
-                burst = self._start_strobe(event.length, delay, period, selected_ids)
+                start_pos = event.step / STEPS_PER_BEAT + event.lead
+                burst = self._start_strobe(event.length, delay, period, selected_ids, start_pos)
                 if burst is not None:
                     entry = self._log_seq_event(
                         event, length=event.length, colors=burst.colors,
                         flash_period=burst.period_s / period, flash_on=burst.on_s / period,
+                        levels=burst.levels,
+                        flash_ons=tuple(t / period for t in burst.lengths) if burst.lengths else None,
                     )
                     self._cut_flash_strobes_at(entry["pos"])
             return
@@ -1558,7 +1572,9 @@ class VisualizationEngine:
 
     # -- strobe -----------------------------------------------------------------------------
 
-    def _start_strobe(self, beats: float, delay_s: float, beat_period_s: float, selected_ids) -> Optional[StrobeBurst]:
+    def _start_strobe(
+        self, beats: float, delay_s: float, beat_period_s: float, selected_ids, start_pos: Optional[float] = None,
+    ) -> Optional[StrobeBurst]:
         """Hands every selected lamp the same burst of cool-white flashes,
         starting `delay_s` from now and lasting `beats` beats, on top of the
         show: the colours keep being computed and each flash carries the
@@ -1569,7 +1585,9 @@ class VisualizationEngine:
         Only with lamp_transitions "direct" or "smooth" (white and colour at
         once, landing instantly). The rate is a subdivision of the beat under the strobe's Max
         rate and the lamp command rate (see pulse_sequencer.strobe_plan);
-        when none fits, nothing is played."""
+        when none fits, nothing is played. `start_pos`: where the burst
+        starts on the clock, in beats from a bar start (for its accents) -
+        None = it ends on a bar line."""
         net, sq = self.config.network, self.config.sequencer
         if net.lamp_transitions not in INSTANT_TRANSITIONS or not selected_ids:
             return None
@@ -1578,7 +1596,14 @@ class VisualizationEngine:
             return None
         flashes, flash_period, on_s = plan
         start = time.perf_counter() + max(0.0, delay_s)
-        colors = self._strobe_colors(flashes) if sq.strobe_color else None
+        colors = self._strobe_colors(flashes, flash_period / beat_period_s) if sq.strobe_color else None
+        levels = lengths = None
+        if sq.strobe_accents in ("meter", "groove"):
+            if start_pos is None:
+                start_pos = -beats  # ending on a bar line
+            levels, lengths = self._strobe_accents(
+                flashes, flash_period, on_s, flash_period / beat_period_s, start_pos, colors is not None
+            )
         bursts: Dict[str, StrobeBurst] = {}
         for device_id in selected_ids:
             effect = self.config.per_lamp_effects.get(device_id)
@@ -1586,24 +1611,72 @@ class VisualizationEngine:
             mult = effect.white_pulse_brightness_mult if effect is not None and colors is None else 1.0
             bursts[device_id] = StrobeBurst(
                 start, flash_period, on_s, flashes, clip(sq.strobe_brightness * mult), wave=sq.strobe_wave,
-                colors=colors,
+                levels=levels, colors=colors, lengths=lengths,
             )
         self.lamp_manager.start_strobe(bursts)
         self._lamp_strobes.clear()  # the workers drop a flash strobe for this one
         self._strobe_burst = StrobeBurst(
-            start, flash_period, on_s, flashes, clip(sq.strobe_brightness), wave=sq.strobe_wave, colors=colors
+            start, flash_period, on_s, flashes, clip(sq.strobe_brightness), wave=sq.strobe_wave,
+            levels=levels, colors=colors, lengths=lengths,
         )
         self.last_strobe = {"flashes": flashes, "hz": 1.0 / flash_period}
         return self._strobe_burst
 
-    def _strobe_colors(self, flashes: int) -> Tuple[Tuple[float, float, float], ...]:
-        """A colour strobe's flashes (PulseSequencerConfig.strobe_color):
-        round Strobe colours' palette in steps of the golden ratio from a
-        random place - never the same colour twice running, and each burst
-        starting somewhere else (as the Real Time tab's Color strobe)."""
-        palette = [hex_to_rgb(c) for c in self.config.sequencer.strobe_palette] or [(1.0, 1.0, 1.0)]
-        offset = random.random()
-        return tuple(palette_at(palette, offset + i * 0.381966, keep_value=True) for i in range(flashes))
+    def _strobe_accents(
+        self, flashes: int, flash_period: float, on_s: float, flash_beats: float, start_pos: float, color: bool,
+    ) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
+        """A strobe's accents (PulseSequencerConfig.strobe_accents): per flash
+        (brightness level, seconds on) - by the metre, or by the groove the
+        music has been playing (the metre until a bar of it has been heard).
+        The brightness wave on top - a colour flash's from its floor, not from
+        dark, as StrobeBurst.color_at has it without accents."""
+        sq, net = self.config.sequencer, self.config.network
+        steps_per_bar = max(1, int(self.config.rhythm.beats_per_bar)) * STEPS_PER_BEAT
+        groove = self._groove.weights() if sq.strobe_accents == "groove" else None
+        weights = strobe_accent_weights(start_pos, flashes, flash_beats, steps_per_bar, groove)
+        gap = 1.0 / net.lamp_command_rate_hz if net.lamp_command_rate_hz else 0.02
+        levels, lengths = accent_strobe(
+            weights, flash_period, on_s, gap, sq.strobe_accent_brightness, sq.strobe_accent_length
+        )
+        waves = [strobe_wave_level(i, flashes, sq.strobe_wave) for i in range(flashes)]
+        if color:
+            waves = [COLOR_STROBE_WAVE_FLOOR + (1.0 - COLOR_STROBE_WAVE_FLOOR) * w for w in waves]
+        return tuple(level * wave for level, wave in zip(levels, waves)), lengths
+
+    def _learn_groove(self, frame: SpectrumFrame, position: Optional[float]) -> None:
+        """Where in the bar the music hits (dsp/groove.py): the clock
+        position less the lead - the music being heard now, not where the
+        lamps will be - and the bass, mids and highs."""
+        period = self._beat_clock.period_s
+        if position is not None and period:
+            position -= max(0.0, self.config.rhythm.lead_ms) / 1000.0 / period
+        bands = (band_energy(frame, 30.0, 150.0), band_energy(frame, 150.0, 2500.0), band_energy(frame, 2500.0, 12000.0))
+        steps_per_bar = max(1, int(self.config.rhythm.beats_per_bar)) * STEPS_PER_BEAT
+        self._groove.update(position, bands, steps_per_bar)
+
+    def _strobe_colors(self, flashes: int, flash_beats: float) -> Tuple[Tuple[float, float, float], ...]:
+        """A colour strobe's flashes (PulseSequencerConfig.strobe_color),
+        `flash_beats` apart on the beat. Colour flow "jump": round Strobe
+        colours' palette in steps of the golden ratio from a random place -
+        never the same colour twice running, and each burst starting
+        somewhere else (as the Real Time tab's Color strobe). "beat": round
+        the palette in order, the next colour every strobe_color_beats beats
+        from the burst's first flash, blending into it over the last
+        strobe_color_glide of each step - from where the last burst left off
+        (strobe_color_start "continue") or from the first colour."""
+        sq = self.config.sequencer
+        palette = [hex_to_rgb(c) for c in sq.strobe_palette] or [(1.0, 1.0, 1.0)]
+        if sq.strobe_color_flow != "beat":
+            offset = random.random()
+            return tuple(palette_at(palette, offset + i * 0.381966, keep_value=True) for i in range(flashes))
+        per_flash = flash_beats / max(0.05, sq.strobe_color_beats)  # palette steps from one flash to the next
+        start = self._strobe_color_steps if sq.strobe_color_start != "first" else 0.0
+        colors = tuple(
+            palette_steps_at(palette, start + i * per_flash, sq.strobe_color_glide, keep_value=True)
+            for i in range(flashes)
+        )
+        self._strobe_color_steps = (start + flashes * per_flash) % len(palette)
+        return colors
 
     @staticmethod
     def _flash_strobe_colors(palette_hex, flashes: int) -> Tuple[Tuple[float, float, float], ...]:

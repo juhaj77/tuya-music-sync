@@ -73,6 +73,18 @@ GROUP_WALKS = ("forward", "backward", "pingpong", "random", "all")
 # Where a strobe may end: on the bar line into a new phrase; also into the
 # phrase's second half; on any bar line; also at the middle of each bar.
 STROBE_PLACEMENTS = ("phrase", "half_phrase", "bars", "half_bars")
+# How a colour strobe's colours follow one another: a new one every flash,
+# by the golden ratio round the palette; or in order round it, in time with
+# the beat (PulseSequencerConfig.strobe_color_beats / _glide / _start).
+STROBE_COLOR_FLOWS = ("jump", "beat")
+# What gives the strobe's flashes their accents (PulseSequencerConfig.
+# strobe_accents): nothing (every flash alike); the metre - the beats over
+# the 16ths between them, the bar's first beat strongest; the groove - where
+# the music itself has been hitting in the last bars (dsp/groove.py).
+STROBE_ACCENTS = ("off", "meter", "groove")
+# Where a "beat" colour flow starts each burst: where the last one left
+# off; or from the palette's first colour every time.
+STROBE_COLOR_STARTS = ("continue", "first")
 # Which white flashes may become a flash strobe: the one on the bar's last
 # beat (a roll into the next bar); a flash on any beat but the downbeat.
 FLASH_STROBE_PLACEMENTS = ("bar_end", "beats")
@@ -342,6 +354,71 @@ def strobe_plan(
         return None
     period = beat_period_s / best
     return int(round(beats * best)), period, period * duty
+
+
+def strobe_accent_weights(
+    start_pos: float, flashes: int, flash_beats: float, steps_per_bar: int, groove: Optional[List[float]] = None,
+) -> List[float]:
+    """How strong each flash of a strobe is in the music, 0..1, by where it
+    falls in the bar: its metric weight (the downbeat 1, the bar's middle
+    beat, the other beats, the "ands", the 16ths 0 - see metric_weight), or
+    with `groove` (per 16th of the bar, how hard the music hits there,
+    0..1 - see dsp.groove.GrooveMemory) the music's own rhythm. `start_pos`:
+    the first flash's place on the clock, in beats from a bar start;
+    `flash_beats`: from one flash to the next. A flash between the 16ths
+    (triplets, 32nds) counts half as much as the 16th nearest to it."""
+    steps_per_bar = max(1, steps_per_bar)
+    weights = []
+    for i in range(flashes):
+        pos = (start_pos + i * flash_beats) * STEPS_PER_BEAT
+        step = int(math.floor(pos + 0.5))
+        bar_step = step % steps_per_bar
+        if groove is not None and len(groove) == steps_per_bar:
+            weight = groove[bar_step]
+        else:
+            weight = metric_weight(bar_step, steps_per_bar)
+        weights.append(weight if abs(pos - step) < 0.1 else 0.5 * weight)
+    return weights
+
+
+def accent_strobe(
+    weights: List[float], period_s: float, on_s: float, min_gap_s: float, brightness: float, length: float,
+) -> tuple:
+    """A strobe's accents (PulseSequencerConfig.strobe_accent_brightness /
+    _length): per flash (level, seconds on), from its `weights` (see
+    strobe_accent_weights).
+
+    `brightness` 0..1: how much dimmer the weak flashes are - a flash keeps
+    1 - brightness x (1 - weight) of its brightness, so at 1 the weakest go
+    dark and are left out (a rest: only the music's hits flash).
+
+    `length` 0..1: how much the on-time follows the weight - from the
+    burst's own on-time `on_s` toward the shortest the lamps take for a
+    weak flash (`min_gap_s`, one command interval) and, for the strongest,
+    two flash periods: a strong flash holds on into the slot after it,
+    which then rests (on the downbeat an 8th-note flash among 16ths). It
+    never holds on over a flash at least as strong as itself, and always
+    goes off a command interval before the next flash or the burst's end
+    (the bar line), so the lamps can take every command."""
+    n = len(weights)
+    levels = [max(0.0, min(1.0, 1.0 - brightness * (1.0 - w))) for w in weights]
+    lengths = [0.0] * n
+    short = min_gap_s
+    long = 2.0 * period_s - min_gap_s
+    i = 0
+    while i < n:
+        if levels[i] < 0.03:  # too faint to show: a rest
+            i += 1
+            continue
+        want = on_s + length * (short + (long - short) * weights[i] - on_s)
+        j = i + 1
+        while j < n and want > (j - i) * period_s - min_gap_s:
+            if weights[j] >= weights[i] and levels[j] >= 0.03:
+                break  # the next flash is as strong: it keeps its own slot
+            j += 1
+        lengths[i] = max(min_gap_s, min(want, (j - i) * period_s - min_gap_s))
+        i = j
+    return tuple(levels), tuple(lengths)
 
 
 def phrase_progress(phrase_bar: int, phrase_bars: int, bar_step: int, steps_per_bar: int) -> float:

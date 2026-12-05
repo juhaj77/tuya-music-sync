@@ -24,6 +24,7 @@ from airam_lights.audio.capture import AudioCapture
 from airam_lights.color.models import COLOR_STROBE_WAVE_FLOOR, Color, StrobeBurst, strobe_wave_level
 from airam_lights.config.schema import AppConfig, NetworkConfig, PerLampEffect, PulseSequencerConfig
 from airam_lights.effects.pulse_sequencer import STROBE_SUBDIVISIONS, PulseSequencer, strobe_plan, strobe_steps
+from airam_lights.effects.realtime import palette_steps_at
 from airam_lights.engine.visualization_engine import VisualizationEngine
 from airam_lights.lamps.manager import LampWorker
 from airam_lights.lamps.tuya_device import LampStatus
@@ -914,6 +915,81 @@ def test_colour_strobes_leave_out_the_lamps_white_multiplier(monkeypatch):
     assert bursts["d"].brightness == pytest.approx(0.5 * bursts["a"].brightness)  # white flashes keep it
 
 
+RED, GREEN, BLUE = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+
+
+def test_palette_steps_hold_then_glide_into_the_next_colour():
+    palette = [RED, GREEN, BLUE]
+    # Glide 0: each colour holds for its whole step and changes in one go.
+    assert [palette_steps_at(palette, s, 0.0) for s in (0.0, 0.5, 0.99, 1.0, 2.0, 3.0)] == [
+        RED, RED, RED, GREEN, BLUE, RED,
+    ]
+    assert palette_steps_at(palette, 3 * (1.0 / 3.0), 0.0) == GREEN  # a float sum that lands on the step counts
+    # Glide 1: blends all the way - halfway is halfway (at full strength with keep_value).
+    assert palette_steps_at(palette, 0.5, 1.0) == pytest.approx((0.5, 0.5, 0.0))
+    assert palette_steps_at(palette, 0.5, 1.0, keep_value=True) == pytest.approx((1.0, 1.0, 0.0))
+    # Glide 0.5: holds for the first half of the step, then blends, landing on the next colour.
+    assert palette_steps_at(palette, 0.25, 0.5) == RED
+    assert palette_steps_at(palette, 0.75, 0.5) == pytest.approx((0.5, 0.5, 0.0))
+    assert palette_steps_at(palette, 1.0, 0.5) == GREEN
+
+
+def _bursts_colors(lamps):
+    return [bursts["a"].colors for _, bursts in lamps.strobes]
+
+
+def test_a_beat_colour_flow_lands_the_next_colour_on_the_beat_grid(monkeypatch):
+    # 120 BPM: a 1-beat burst of four 16ths. The next colour every 1/4 beat
+    # with no glide: red, green, blue, red - in order, from the first colour.
+    engine, clock, lamps = _make_engine(
+        monkeypatch, strobe_color=True, strobe_palette=["#ff0000", "#00ff00", "#0000ff"],
+        strobe_color_flow="beat", strobe_color_beats=0.25, strobe_color_glide=0.0, strobe_color_start="first",
+    )
+    _run_engine(engine, clock, 20.0)
+    runs = _bursts_colors(lamps)
+    assert len(runs) >= 2
+    for colors in runs:
+        assert colors == (RED, GREEN, BLUE, RED)
+
+
+def test_a_beat_colour_flow_holds_each_colour_for_its_beats(monkeypatch):
+    # Every half beat, no glide: two 16ths in each colour.
+    engine, clock, lamps = _make_engine(
+        monkeypatch, strobe_color=True, strobe_palette=["#ff0000", "#00ff00", "#0000ff"],
+        strobe_color_flow="beat", strobe_color_beats=0.5, strobe_color_glide=0.0, strobe_color_start="first",
+    )
+    _run_engine(engine, clock, 20.0)
+    assert _bursts_colors(lamps) and all(c == (RED, RED, GREEN, GREEN) for c in _bursts_colors(lamps))
+
+
+def test_a_beat_colour_flow_continues_from_where_the_last_burst_left_off(monkeypatch):
+    engine, clock, lamps = _make_engine(
+        monkeypatch, strobe_color=True, strobe_palette=["#ff0000", "#00ff00", "#0000ff"],
+        strobe_color_flow="beat", strobe_color_beats=0.5, strobe_color_glide=0.0, strobe_color_start="continue",
+    )
+    _run_engine(engine, clock, 20.0)
+    runs = _bursts_colors(lamps)
+    assert len(runs) >= 3
+    expected = [(RED, RED, GREEN, GREEN), (BLUE, BLUE, RED, RED), (GREEN, GREEN, BLUE, BLUE)]
+    assert runs[:3] == expected  # round the palette, burst after burst
+
+
+def test_a_gliding_beat_colour_flow_moves_a_little_every_flash(monkeypatch):
+    # Glide 1, the next colour every beat: like the flash strobe's gradient -
+    # each flash a step further from red toward green, at full strength.
+    engine, clock, lamps = _make_engine(
+        monkeypatch, strobe_color=True, strobe_palette=["#ff0000", "#00ff00"],
+        strobe_color_flow="beat", strobe_color_beats=1.0, strobe_color_glide=1.0, strobe_color_start="first",
+    )
+    _run_engine(engine, clock, 20.0)
+    for colors in _bursts_colors(lamps):
+        assert colors[0] == pytest.approx(RED)
+        shares = [g / (r + g) for r, g, _ in colors]  # how far from red toward green
+        assert all(a < b for a, b in zip(shares, shares[1:]))  # a step further every flash
+        assert all(max(rgb) == pytest.approx(1.0) for rgb in colors)
+        assert colors[2] == pytest.approx((1.0, 1.0, 0.0))  # halfway on the off-beat
+
+
 def test_engine_shows_the_colour_strobe_in_the_preview(monkeypatch):
     engine, clock, lamps = _make_engine(monkeypatch, strobe_color=True, strobe_palette=["#ff0000"])
     lit, dark = [], []
@@ -966,6 +1042,11 @@ def test_colour_strobe_settings_survive_a_save_and_load():
     assert PulseSequencerConfig.from_dict(cfg.to_dict()) == cfg
     defaults = PulseSequencerConfig()
     assert not defaults.strobe_color and not defaults.flash_strobe_color
+    assert defaults.strobe_color_flow == "jump"  # the old colour strobe stays as it was
+    flow = PulseSequencerConfig(
+        strobe_color_flow="beat", strobe_color_beats=2.0, strobe_color_glide=0.25, strobe_color_start="first",
+    )
+    assert PulseSequencerConfig.from_dict(flow.to_dict()) == flow
     # A broken palette falls back to the default rather than splitting a string into letters.
     broken = PulseSequencerConfig.from_dict({"strobe_palette": "#ff0000", "flash_strobe_palette": []})
     assert broken.strobe_palette == defaults.strobe_palette

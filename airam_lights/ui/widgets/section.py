@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLay
 
 from ...config.store import default_config_dir
 from .. import theme
+from .activity_dot import ActivityDot
 from .toggle_switch import ToggleSwitch
 
 
@@ -94,7 +95,7 @@ class CollapsibleSection(QFrame):
         root.setSpacing(0)
 
         self._header = _Header()
-        header_layout = QHBoxLayout(self._header)
+        self._header_layout = header_layout = QHBoxLayout(self._header)
         header_layout.setContentsMargins(12, 9, 12, 9)
         header_layout.setSpacing(10)
         self._chevron = _Chevron()
@@ -121,6 +122,7 @@ class CollapsibleSection(QFrame):
             self.toggle = ToggleSwitch(checked)
             self.toggle.lookChanged.connect(self._mirror_toggle)
             header_layout.addWidget(self.toggle)
+        self.activity: Optional[ActivityDot] = None  # see add_activity_dot
         self._header.clicked.connect(self.toggle_expanded)
         root.addWidget(self._header)
 
@@ -181,6 +183,17 @@ class CollapsibleSection(QFrame):
     def set_title(self, title: str) -> None:
         self._title.setText(title)
 
+    def add_activity_dot(self, tooltip: str = "") -> ActivityDot:
+        """A live dot in the header, left of the switch: what the feature is
+        doing right now (widgets/activity_dot.py) - seen with the section closed."""
+        if self.activity is None:
+            self.activity = ActivityDot()
+            index = self._header_layout.indexOf(self.toggle) if self.toggle is not None else -1
+            self._header_layout.insertWidget(index if index >= 0 else self._header_layout.count(), self.activity)
+        if tooltip:
+            self.activity.setToolTip(tooltip)
+        return self.activity
+
     # -- the switch's state on the header --------------------------------------------------
 
     def _mirror_toggle(self) -> None:
@@ -195,3 +208,11 @@ class CollapsibleSection(QFrame):
             self._title.style().polish(self._title)
         self._title.setEnabled(toggle.isEnabled())
         self._chevron.setEnabled(toggle.isEnabled())
+
+
+def section_of(widget: QWidget) -> Optional[CollapsibleSection]:
+    """The section `widget` is in - for a section's switch, its own."""
+    parent = widget.parentWidget() if widget is not None else None
+    while parent is not None and not isinstance(parent, CollapsibleSection):
+        parent = parent.parentWidget()
+    return parent

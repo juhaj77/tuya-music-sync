@@ -206,16 +206,22 @@ def test_every_field_is_actually_different_from_default():
 
 def test_fresh_install_starts_with_the_default_look():
     cfg = AppConfig.with_defaults()
-    assert cfg.color_mapping.beat_sync.hue_step_source == "pitch"
+    assert cfg.color_mapping.mode == "beat_sync"
     assert cfg.color_mapping.beat_sync.hue_mode == "spectrum"
     assert cfg.color_mapping.beat_sync.spectrum_source == "pitch"
     assert cfg.chase.enabled is True and cfg.chase.color_mode == "hue_shift_relative"
-    assert cfg.group_switch.enabled is True
+    assert cfg.group_switch.enabled is True and cfg.group_switch.color_mode == "complementary"
     assert cfg.rhythm.shared_clock is True and cfg.sequencer.enabled is True
     assert cfg.sequencer.color_sweep_enabled is True and cfg.sequencer.flash_strobe_enabled is True
+    sq = cfg.sequencer  # the author's strobes of 2026-12-05: colour, flowing with the beat, accented
+    assert sq.strobe_color and sq.strobe_color_flow == "beat" and sq.strobe_accents == "meter"
+    assert sq.flash_strobe_color
     assert cfg.network.lamp_command_rate_hz == 50.0
-    assert cfg.color_mapping.hue_range.hue_max_deg == 360.0  # a mode's settings apply too
+    assert cfg.color_mapping.hue_range.hue_max_deg == 252.0  # a mode's settings apply too
     assert cfg.color_mapping.beat_sync.white_pulse_hybrid_chance == 0.5
+    # The Real Time tab's tools are tuned too, but it starts on the brush and the palette look.
+    assert cfg.realtime.snap_to_beat is True and cfg.realtime.strobe_hz == 15.0
+    assert (cfg.realtime.tool, cfg.realtime.look, cfg.realtime.positions) == ("brush", "palette", {})
     # The neutral dataclass defaults underneath are untouched.
     assert AppConfig().sequencer.enabled is False
     # And the look survives a save/load round trip.

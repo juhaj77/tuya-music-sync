@@ -437,7 +437,7 @@ class _SyntheticAudio:
         return (0.8 * kick + 0.3 * hat + 0.05 * chord).astype(np.float32)
 
 
-def _run_on_real_spectra(monkeypatch, mode, seconds=16.0):
+def _run_on_real_spectra(monkeypatch, mode, seconds=None):
     clock = _FakeClock()
     monkeypatch.setattr(ve_module.time, "perf_counter", clock.perf_counter)
     monkeypatch.setattr(ve_module.time, "time", clock.time)
@@ -445,6 +445,8 @@ def _run_on_real_spectra(monkeypatch, mode, seconds=16.0):
     config.color_mapping.mode = mode
     for i, dev in enumerate(DEVICES):
         config.per_lamp_effects[dev] = PerLampEffect(device_id=dev, chase_order=i, effect_group=i % 2)
+    if seconds is None:  # a whole phrase of the look and its fill, plus the clock locking on
+        seconds = max(16.0, config.sequencer.phrase_bars * config.rhythm.beats_per_bar * PERIOD + 4.0)
     lamps = _FakeLampManager(clock)
     random.seed(7)  # (the sequencer's own random numbers are seeded in conftest)
     engine = VisualizationEngine(config, _SyntheticAudio(clock), lamps)

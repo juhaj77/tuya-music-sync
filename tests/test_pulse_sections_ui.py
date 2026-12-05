@@ -295,6 +295,42 @@ def test_the_blocks_survive_a_preset_load(window, qapp):
     assert effects.rhythm.isVisible() and effects.overlays.isVisible()
 
 
+def test_the_strobes_color_flow_shows_with_the_color_switch_and_sets_the_config(window, qapp):
+    pulses = _effects(window, qapp, "beat_sync").pulses
+    sq = window.controller.config.sequencer
+    pulses.seq_strobe_color_checkbox.setChecked(False)  # (on in the fresh-install look)
+    assert pulses.seq_strobe_flow_box.isHidden()  # only for a colour strobe
+    pulses.seq_strobe_color_checkbox.setChecked(True)
+    assert not pulses.seq_strobe_flow_box.isHidden()
+    pulses.seq_strobe_flow_combo.setCurrentText("jump")
+    assert sq.strobe_color_flow == "jump" and pulses.seq_strobe_flow_beat_box.isHidden()
+    pulses.seq_strobe_flow_combo.setCurrentText("beat")
+    assert sq.strobe_color_flow == "beat" and not pulses.seq_strobe_flow_beat_box.isHidden()
+    combo = pulses.seq_strobe_color_beats_combo
+    combo.setCurrentIndex(combo.findData(0.5))
+    pulses.seq_strobe_color_glide_slider._spin.setValue(0.0)  # as the user would
+    pulses.seq_strobe_color_start_combo.setCurrentText("first")
+    assert (sq.strobe_color_beats, sq.strobe_color_glide, sq.strobe_color_start) == (0.5, 0.0, "first")
+    pulses.seq_strobe_flow_combo.setCurrentText("jump")
+    assert sq.strobe_color_flow == "jump" and pulses.seq_strobe_flow_beat_box.isHidden()
+    pulses.seq_strobe_color_checkbox.setChecked(False)
+    assert pulses.seq_strobe_flow_box.isHidden()
+
+
+def test_the_strobe_accents_show_their_sliders_and_set_the_config(window, qapp):
+    pulses = _effects(window, qapp, "beat_sync").pulses
+    sq = window.controller.config.sequencer
+    pulses.seq_strobe_accents_combo.setCurrentText("off")  # (meter in the fresh-install look)
+    assert sq.strobe_accents == "off" and pulses.seq_strobe_accent_box.isHidden()
+    pulses.seq_strobe_accents_combo.setCurrentText("groove")
+    assert sq.strobe_accents == "groove" and not pulses.seq_strobe_accent_box.isHidden()
+    pulses.seq_strobe_accent_brightness_slider._spin.setValue(0.9)
+    pulses.seq_strobe_accent_length_slider._spin.setValue(0.25)
+    assert (sq.strobe_accent_brightness, sq.strobe_accent_length) == (0.9, 0.25)
+    pulses.seq_strobe_accents_combo.setCurrentText("off")
+    assert sq.strobe_accents == "off" and pulses.seq_strobe_accent_box.isHidden()
+
+
 def test_the_strobes_color_switch_shows_its_palette_and_sets_the_config(window, qapp):
     pulses = _effects(window, qapp, "beat_sync").pulses
     sq = window.controller.config.sequencer
@@ -303,7 +339,8 @@ def test_the_strobes_color_switch_shows_its_palette_and_sets_the_config(window, 
         (pulses.seq_flash_strobe_color_checkbox, pulses.seq_flash_strobe_palette,
          "flash_strobe_color", "flash_strobe_palette"),
     ):
-        assert not checkbox.isChecked() and editor.isHidden()
+        checkbox.setChecked(False)  # (both on in the fresh-install look)
+        assert not getattr(sq, flag) and editor.isHidden()
         checkbox.setChecked(True)
         assert getattr(sq, flag) and not editor.isHidden()
         editor.set_colors(["#00ff00", "#ff00ff"], notify=True)

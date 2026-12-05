@@ -188,8 +188,8 @@ class SequencerTimeline(QWidget):
                 painter.fillRect(QRectF(x, top, w, h), _BG)  # covers a flash strobe underneath
                 painter.setPen(QPen(_STROBE, 1.0))
                 painter.drawRect(QRectF(x, top, w, h))
-                if e.get("colors"):
-                    self._draw_color_flashes(painter, e, x, top, h, scale, x + w)
+                if e.get("colors") or e.get("flash_ons"):
+                    self._draw_strobe_flashes(painter, e, x, top, h, scale, x + w)
                     continue
                 step = max(2.0, scale / 4.0)
                 stripe = x
@@ -233,18 +233,26 @@ class SequencerTimeline(QWidget):
             painter.fillRect(QRectF(fx, bottom - 1 - bar_h, min(on_w, end - fx), bar_h), fill)
 
     @staticmethod
-    def _draw_color_flashes(painter: QPainter, e: dict, x: float, top: float, h: float, scale: float, end: float) -> None:
-        """A colour strobe on the Strobe lane: each flash a bar in its own colour."""
+    def _draw_strobe_flashes(painter: QPainter, e: dict, x: float, top: float, h: float, scale: float, end: float) -> None:
+        """The bar's strobe on the Strobe lane flash by flash: each a bar in
+        its colour (a colour strobe's, otherwise the strobe's white), as long
+        as it's on and - with accents - as tall as it's bright; a rest leaves a gap."""
         period = e.get("flash_period", 0.0) * scale
-        on_w = max(1.5, e.get("flash_on", 0.0) * scale)
-        colors = e["colors"]
         if period <= 0.0:
             return
-        for i, rgb in enumerate(colors):
+        colors, ons, levels = e.get("colors"), e.get("flash_ons"), e.get("levels")
+        white = QColor(_STROBE)
+        bottom = top + h
+        for i in range(len(colors or ons or ())):
             fx = x + i * period
             if fx >= end:
                 break
-            painter.fillRect(QRectF(fx, top + 1, min(on_w, end - fx), h - 2), QColor.fromRgbF(*rgb))
+            on = ons[i] if ons else e.get("flash_on", 0.0)
+            if on <= 0.0:
+                continue  # a rest
+            bar_h = (h - 2) * (max(0.12, min(1.0, levels[i])) if levels and ons else 1.0)
+            fill = QColor.fromRgbF(*colors[min(i, len(colors) - 1)]) if colors else white
+            painter.fillRect(QRectF(fx, bottom - 1 - bar_h, min(max(1.5, on * scale), end - fx), bar_h), fill)
 
     @staticmethod
     def _draw_white(painter: QPainter, e: dict, x: float, top: float, h: float, scale: float) -> None:

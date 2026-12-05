@@ -78,12 +78,15 @@ take over ([Quick start, step 4](#quick-start)).
    the feature you want to change.
    **Presets -> Built-in look** offers ready-made looks.
 
-**What a fresh install plays:** *Beat Sync* on the shared beat clock, the colour stepping
-by the notes' pitch; the pulse sequencer walking true-white flashes from lamp group to
-lamp group on the beats, dark stutters in the phrase fills, colour sweeps, a dark sweep
-into each new phrase, and occasional strobe rolls and flash strobes; Chase and Group
-Switch turning each lamp's hue with the music; lamps updated 50 times a second. The
-other colour modes start from tuned settings too.
+**What a fresh install plays:** *Beat Sync* on the shared beat clock, the colour following
+the notes' pitch and travelling across the lamps hit by hit; the pulse sequencer walking
+true-white flashes round the lamps in Chase order on a 16th-note groove over 16-bar
+phrases, dark stutters in the phrase fills, colour sweeps, a dark sweep into each new
+phrase, colour strobe rolls stepping round red, green and blue with the beat (the beats
+accented), and colour flash strobes; Chase turning each lamp's hue with the music and
+Group Switch flashing the complementary colour; lamps updated 50 times a second. The
+other colour modes and the Real Time tab's tools start from tuned settings too (the
+author's, 2026-12-05).
 
 > **Photosensitivity warning:** the strobe and flash strobe flash at rates that can
 > trigger seizures in people with photosensitive epilepsy.
@@ -601,7 +604,7 @@ low between them, so the colour keeps moving even when everything is loud.
   by default), and **Bass / Mid / Treble colour**.
 - **Color focus** - 0 = the bands' colours blend, 1 = the band out the most takes the
   colour alone, so it jumps from band to band.
-- **Chord turn** (90° by default) - the whole palette turns with the music's note: its
+- **Chord turn** (276° in a fresh install) - the whole palette turns with the music's note: its
   place on the circle of fifths, as Beat Sync's `pitch` spectrum hue uses it, so a chord
   change moves every colour along while the bands keep their places relative to each
   other. Where no note stands out (drums, noise) it follows the sound's loudness and
@@ -686,6 +689,23 @@ The settings follow the **active colour mode** (picked on the Visualizer tab - t
 block names it): what it doesn't use is greyed out with the reason, and Beat Sync's own
 per-beat pulse settings show only while Beat Sync is the mode.
 
+**Live dots** - every feature's header (the strobes and sweeps inside the sequencer too) has a
+dot left of its switch that shows what the feature is doing right now, like a tiny lamp, so
+you can follow the show with the sections closed:
+
+| Feature | The dot |
+|---|---|
+| Rhythm | Flashes on every beat, brightest on the bar's first - teal on the beat, amber on `flow`, violet on `free` |
+| Chase / Group Switch | The colour of the lamps the highlight / the active group is on, pulsing each time it moves on |
+| Dark pulses / Dark sweep | Goes black inside a ring of the show's colour while it dips the lamps |
+| White pulses | Lights up with each white flash, warm or cool, as bright as the flash |
+| Pulse sequencer | Whatever it's playing right now - a white flash, a dark pulse, the strobe or a sweep |
+| Strobe / Flash strobe | The burst's flashes as they go, in their colours |
+| Color sweep | The sweep's colour while it runs, pulsing from lamp to lamp |
+
+An empty ring means switched off (or not used in this mode), grey means the show is stopped,
+and a faint colour means on and waiting - the colour it showed last.
+
 ![Global Effects tab: the Beat clock block with the Rhythm section open, the Chase & Group Switch block and the Pulses & sequencer block, every feature on](GlobalEffects.png)
 
 In the picture: the Rhythm section is open; Chase, Group Switch, the pulses and the
@@ -751,7 +771,7 @@ together as one position - e.g. give the two lamps on each of four walls the sam
   fixed brightness: a lamp the mode has dimmed to black (a dark pulse) stays black.
 - **Soft steps** + **Switch fade** - with only a few lamps the highlight can't really glide;
   this fades every lamp to its new colour over the Switch fade time instead of jumping
-  (on in a fresh install, 100 ms).
+  (on in a fresh install, 200 ms).
 - **Color**:
   - `complementary` - the opposite (+180°) of the lamp's own colour;
   - `hue_shift` - each position a progressively different fixed hue (a rainbow trail, from
@@ -860,7 +880,7 @@ its per-beat pulses and the other modes have none.
 - **Dark pattern** - a breath before the downbeat (`before_downbeat`), only before a new
   phrase, before the backbeats too, or dark 16ths in fills (`stutter`), with its own
   density and length.
-- **Phrases** (8 bars by default) - *Fills* (denser flashes at a phrase's end), *Phrase
+- **Phrases** (16 bars in a fresh install) - *Fills* (denser flashes at a phrase's end), *Phrase
   accents* (a dark breath, then every lamp flashes on the new phrase) and *Follow drops* (a
   quiet-to-loud jump starts a new phrase right there).
 - **Pulse dynamics** - the white pulse settings are the baseline and each flash is shaped
@@ -893,10 +913,37 @@ clean. Needs *Lamp transitions* `direct` or `smooth`.
 - **Strobe on-time** (share of each flash the white is on), **Strobe brightness**, and
   **Strobe brightness wave** - `off` (all equal), `linear` or `bezier` (the burst swells from
   dark to full in the middle and back).
+- **Strobe accents** - makes some flashes stand out in time with the music, so a long burst
+  isn't one even rattle (on top of the wave):
+  - `off` - every flash alike.
+  - `meter` - the beats stand out from the 16ths between them: the bar's first beat most,
+    then its middle beat, the other beats, the "ands".
+  - `groove` - where the music itself has been hitting in the last bars (kick, snare,
+    hats: the bass, mids and highs jumping up, each 16th of the bar averaged over about
+    three bars), so the strobe plays along with the rhythm. Until a bar has been heard it
+    uses the meter.
+
+  **Accent brightness** - how much dimmer the weak flashes are (`1` = the weakest are left
+  out: only the accents flash). **Accent length** - how much longer the accented flashes
+  stay on (the strongest up to two flashes long, holding on over the next one, which then
+  rests) and how much shorter the weak ones are (down to the shortest the lamps take). A
+  flash never holds on over one at least as strong. The timeline shows each flash as long
+  and as tall as it plays. The shorter the *Lamp command rate* interval, the shorter the
+  weak flashes can get.
 - **Color strobe** - the flashes are colours instead of white, dark in between (like the
-  Real Time tab's *Color strobe*): each flash a colour of the palette under the switch,
-  stepping round it so no two in a row are the same. *Strobe brightness* and the wave set
-  how bright they flash; the white LEDs stay off.
+  Real Time tab's *Color strobe*): each flash a colour of the palette under the switch.
+  *Strobe brightness* and the wave set how bright they flash; the white LEDs stay off.
+  **Color flow** decides the order:
+  - `jump` - a new colour every flash, stepping round the palette so no two in a row are
+    the same and each burst starts somewhere else.
+  - `beat` - round the palette in order, in time with the music (like the colour flash
+    strobe's gradient, but paced by the beat). **Next color every** (1/4 beat .. 4 beats)
+    sets the pace: the next colour lands that often, counted from the burst's first flash.
+    **Color glide** - `0` holds each colour and changes it on the beat in one step, `1`
+    flows evenly (every flash a little further), in between holds and then blends, landing
+    on the next colour right on the beat. **Each burst starts** - `continue` (where the
+    last burst left off, so the bursts keep walking round the palette over the song) or
+    `first` (the palette's first colour every time, e.g. red into blue).
 - **Test strobe now** plays one burst on the selected lamps right away.
 
 > Flashing light at these rates can trigger seizures in people with photosensitive
