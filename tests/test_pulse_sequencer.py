@@ -290,3 +290,64 @@ def test_white_walks_backward_through_groups():
     assert groups[0] == 2  # starts from the last group
     for a, b in zip(groups, groups[1:]):
         assert b == (a - 1) % 3
+
+
+def _walks_by_phrase(whites, bpb=4, phrase_bars=2):
+    """{phrase number: [(walk, group), ...]} of the white events."""
+    phrases = {}
+    for p, e in whites:
+        phrases.setdefault(int(p // (bpb * phrase_bars)), []).append((e.walk, e.group))
+    return phrases
+
+
+def test_alternate_walk_takes_turns_a_phrase_each():
+    """walk_positions "alternate": one phrase walks the groups, the next the
+    Chase order - each from its own beginning, over its own positions."""
+    seq = PulseSequencer(_cfg(walk_positions="alternate", phrase_bars=2), random.Random(1))
+    whites = [(p, e) for p, e in _run(seq, 8, groups={"groups": 2, "chase_order": 5}) if e.kind == "white"]
+    phrases = _walks_by_phrase(whites)
+    assert len(phrases) == 4
+    layouts = []
+    for number, flashes in sorted(phrases.items()):
+        walks = {walk for walk, _ in flashes}
+        assert len(walks) == 1, number  # one layout for the whole phrase
+        walk = walks.pop()
+        layouts.append(walk)
+        groups = [g for _, g in flashes]
+        size = 2 if walk == "groups" else 5
+        if number > 0:  # (the first phrase's first step only syncs)
+            assert groups[0] == 0  # a new layout's walk starts from its beginning
+        assert all(b == (a + 1) % size for a, b in zip(groups, groups[1:]))
+    assert all(a != b for a, b in zip(layouts, layouts[1:]))
+    assert set(layouts) == {"groups", "chase_order"}
+
+
+def test_alternate_walk_switches_on_a_drop_too():
+    """A drop starts a new phrase - and with it the other layout."""
+    sizes = {"groups": 2, "chase_order": 4}
+    walks = {}
+    for drops in (False, True):
+        seq = PulseSequencer(_cfg(walk_positions="alternate", phrase_bars=8, drop_detection=drops), random.Random(1))
+        _run(seq, 2, energy=0.2, groups=sizes)  # a quiet intro...
+        before = seq.walk_now
+        _run(seq, 1, energy=0.95, start_beat=8.0, now0=10.0, groups=sizes)  # ...then loud from bar 3 on
+        walks[drops] = (before, seq.walk_now)
+    assert walks[False][0] == walks[False][1]  # bar 3 of 8: still the same phrase
+    assert walks[True][0] != walks[True][1]
+
+
+def test_alternate_walk_stays_on_the_layout_there_is():
+    """No Chase order set up (one position): rather than flash every lamp for
+    a phrase, "alternate" keeps walking the groups."""
+    seq = PulseSequencer(_cfg(walk_positions="alternate", phrase_bars=1), random.Random(1))
+    whites = [e for _, e in _run(seq, 4, groups={"groups": 3, "chase_order": 1}) if e.kind == "white"]
+    assert len(whites) >= 12
+    assert {e.walk for e in whites} == {"groups"}
+    assert all(e.group is not None for e in whites)
+
+
+def test_fixed_walk_layouts_tag_their_flashes():
+    for layout in ("groups", "chase_order"):
+        seq = PulseSequencer(_cfg(walk_positions=layout, phrase_bars=1), random.Random(1))
+        whites = [e for _, e in _run(seq, 3, groups={layout: 3}) if e.kind == "white"]
+        assert whites and {e.walk for e in whites} == {layout}

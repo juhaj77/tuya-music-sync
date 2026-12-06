@@ -3,16 +3,25 @@
 The dataclass defaults in schema.py stay the plain, neutral baseline - every
 layer off or at its simplest - which old configs fall back on for missing
 keys and the engine's tests build on. This is the tuned show on top of it:
-Beat Sync on the shared beat clock, the pulse sequencer walking true-white
-flashes through the lamp groups with strobes, flash strobes, colour and dark
-sweeps, Chase and Group Switch following the music's hue - plus the other
-colour modes as they were tuned, and the Real Time tab's tools. Taken from
-the author's settings on 2026-12-05 (the first look was theirs of
-2026-10-26): among them a colour strobe stepping round its palette with the
-beat and accented by the metre, a colour flash strobe, and Beat Sync's
-colour travelling across the lamps hit by hit. Beat Sync's hue comes from
-the music's notes (hue_mode "spectrum" from "pitch" - it worked better than
-the "step" mode); its step settings stay tuned for anyone switching back.
+Beat Sync on the shared beat clock (its colour travelling across the lamps
+hit by hit, its hue from the music's notes), the pulse sequencer walking
+true-white flashes through the lamp groups and the Chase order by turns, a
+phrase each, with strobes, flash strobes, colour and dark sweeps, Chase and
+Group Switch following the music's hue - plus the other colour modes as they
+were tuned, and the Real Time tab's tools. Taken from the author's settings
+on 2026-12-06 (earlier looks: theirs of 2026-12-05 and 2026-10-26): among
+them a colour strobe stepping round its palette with the beat and accented
+by the groove, and a colour flash strobe. The mode is Beat Sync (the
+dataclass default, so not listed below) - the author's own was Color Steps
+at the time, from trying it out; they asked for Beat Sync.
+
+Sized for any number of lamps: whatever counts lamp positions - Chase's
+width and steps per hit, the color / dark sweep widths, the White chase's
+width - is a share of the loop here (scale_with_lamps, config/lamp_units.py),
+taken from the author's 8 Chase positions: Chase a quarter of the loop per
+beat, a highlight about 28 % of it wide, the sweeps half and 3/8 of it. On 8
+lamps that is exactly their show; on 4 or 16 the same look. Rotators and
+active groups stay counts (2 = opposite sides, spaced evenly on any loop).
 
 Left out on purpose: whatever belongs to one room or machine - the lamps,
 their Chase order and groups, the audio device, the Real Time stage's lamp
@@ -70,9 +79,7 @@ DEFAULT_LOOK: Dict[str, dict] = {   'beat_sync': {   'detect_low_hz': 30.0,
                      'white_pulse_white_brightness': 0.75,
                      'white_pulse_temp_mode': 'loudness',
                      'white_pulse_hybrid_chance': 0.5},
-    'beat_sync_white': {   'temp_mode': 'alternate',
-                           'flash_brightness': 0.99,
-                           'brightness_release_ms': 487.0},
+    'beat_sync_white': {'temp_mode': 'alternate', 'flash_brightness': 0.99, 'brightness_release_ms': 487.0},
     'peak_flash': {   'detect_low_hz': 21.0,
                       'sensitivity': 1.07,
                       'min_interval_ms': 21.0,
@@ -118,10 +125,11 @@ DEFAULT_LOOK: Dict[str, dict] = {   'beat_sync': {   'detect_low_hz': 30.0,
     'sequencer': {   'enabled': True,
                      'white_pattern': 'sixteenths',
                      'white_density': 0.52,
-                     'walk_positions': 'chase_order',
+                     'walk_positions': 'alternate',
+                     'group_rotators': 1,
                      'double_chance': 0.96,
                      'white_accent_focus': 0.87,
-                     'white_build': 0.94,
+                     'white_build': 0.93,
                      'min_group_gap_ms': 956.0,
                      'dark_pattern': 'stutter',
                      'phrase_bars': 16,
@@ -132,13 +140,13 @@ DEFAULT_LOOK: Dict[str, dict] = {   'beat_sync': {   'detect_low_hz': 30.0,
                      'strobe_min_level': 'calm',
                      'strobe_beats': 2.0,
                      'strobe_max_hz': 15.0,
-                     'strobe_duty': 0.66,
+                     'strobe_duty': 0.6,
                      'strobe_brightness': 1.0,
                      'strobe_wave': 'bezier',
-                     'strobe_accents': 'meter',
+                     'strobe_accents': 'groove',
+                     'strobe_accent_brightness': 0.33,
                      'strobe_accent_length': 0.49,
                      'strobe_color': True,
-                     'strobe_palette': ['#ff0000', '#00ff00', '#0000ff'],
                      'strobe_color_flow': 'beat',
                      'strobe_color_beats': 0.5,
                      'strobe_color_glide': 0.74,
@@ -152,7 +160,7 @@ DEFAULT_LOOK: Dict[str, dict] = {   'beat_sync': {   'detect_low_hz': 30.0,
                      'color_sweep_color': 'dynamic',
                      'color_sweep_hue_deg': 244.0,
                      'color_sweep_saturation': 0.99,
-                     'color_sweep_width': 4,
+                     'color_sweep_width': 0.5,
                      'color_sweep_direction': 'backward',
                      'color_sweep_placement': 'beats',
                      'color_sweep_chance': 1.0,
@@ -161,21 +169,23 @@ DEFAULT_LOOK: Dict[str, dict] = {   'beat_sync': {   'detect_low_hz': 30.0,
                      'dark_sweep_desaturate': 0.5,
                      'dark_sweep_attack_ms': 26.0,
                      'dark_sweep_release_ms': 275.0,
-                     'dark_sweep_width': 3,
+                     'dark_sweep_width': 0.375,
                      'dark_sweep_direction': 'backward',
                      'dark_sweep_placement': 'phrase',
                      'dark_sweep_chance': 1.0,
-                     'dark_sweep_min_gap_bars': 1},
+                     'dark_sweep_min_gap_bars': 1,
+                     'color_sweep_scale_with_lamps': True,
+                     'dark_sweep_scale_with_lamps': True},
     'chase': {   'speed_rotations_per_s': 0.468,
                  'sync_mode': 'clock',
-                 'beat_multiplier': 2.0,
+                 'beat_multiplier': 0.25,
                  'beat_detect_high_hz': 20000.0,
                  'beat_sensitivity': 1.4,
                  'beat_min_interval_ms': 205.0,
                  'peak_detect_high_hz': 20000.0,
                  'peak_sensitivity': 1.12,
                  'peak_min_interval_ms': 36.0,
-                 'width': 2.25,
+                 'width': 0.2812,
                  'intensity': 1.0,
                  'falloff_curve': 'bezier',
                  'color_mode': 'hue_shift_relative',
@@ -184,7 +194,8 @@ DEFAULT_LOOK: Dict[str, dict] = {   'beat_sync': {   'detect_low_hz': 30.0,
                  'hue_step_source': 'pitch',
                  'hue_step_min_deg': 11.7,
                  'hue_step_max_deg': 95.2,
-                 'switch_fade': True},
+                 'switch_fade': True,
+                 'scale_with_lamps': True},
     'group_switch': {   'enabled': True,
                         'reverse': True,
                         'sync_mode': 'clock',
@@ -203,10 +214,13 @@ DEFAULT_LOOK: Dict[str, dict] = {   'beat_sync': {   'detect_low_hz': 30.0,
                         'hue_step_min_deg': 20.9,
                         'hue_step_max_deg': 90.5,
                         'switch_fade_ms': 200.0},
-    'white_chase': {'speed_rotations_per_s': 0.184, 'width': 3.1, 'intensity': 8.0},
+    'white_chase': {   'speed_rotations_per_s': 0.184,
+                       'width': 0.3875,
+                       'intensity': 8.0,
+                       'scale_with_lamps': True},
     'network': {'lamp_command_rate_hz': 50.0},
     'realtime': {   'palette': ['#ff0000', '#00ff00', '#0000ff'],
-                    'radius': 0.2377,
+                    'radius': 0.1987,
                     'trail_s': 0.775,
                     'curtain_width': 0.5702,
                     'music': 0.667,

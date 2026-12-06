@@ -807,6 +807,11 @@ class ChaseEffectConfig:
     # transitioning fastest in between - the highlight visibly *dwells* in
     # its color for longer before smoothly handing off to the background.
     falloff_curve: str = "linear"  # "linear" | "bezier"
+    # Scale with the lamp count (config/lamp_units.py): `width` and
+    # `beat_multiplier` are shares of the loop instead of lamps - 0.25 = a
+    # quarter of the Chase positions - so the look is the same on any number
+    # of lamps. With the clock a move is still whole lamp-steps (at least 1).
+    scale_with_lamps: bool = False
 
     # "complementary" is the default - the highlight always opposes
     # whatever hue the active color mode (Beat Sync by default) already put
@@ -876,6 +881,7 @@ class ChaseEffectConfig:
             width=float(d.get("width", 0.7)),
             intensity=float(d.get("intensity", 3.0)),
             falloff_curve=d.get("falloff_curve", "linear"),
+            scale_with_lamps=bool(d.get("scale_with_lamps", False)),
             color_mode=d.get("color_mode", "custom"),
             hue_shift_step_deg=float(d.get("hue_shift_step_deg", 45.0)),
             hue_step_source=d.get("hue_step_source", "fixed"),
@@ -1030,6 +1036,7 @@ class WhiteChaseEffectConfig:
     intensity: float = 1.5  # brightness boost multiplier at the highlight's peak
     falloff_curve: str = "linear"  # "linear" | "bezier" - see ChaseEffectConfig.falloff_curve
     target_temp: float = 0.0  # 0..1: the region that sweeps through - 0=warm, 1=cool
+    scale_with_lamps: bool = False  # `width` a share of the loop - see ChaseEffectConfig.scale_with_lamps
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -1045,6 +1052,7 @@ class WhiteChaseEffectConfig:
             intensity=float(d.get("intensity", 1.5)),
             falloff_curve=d.get("falloff_curve", "linear"),
             target_temp=float(d.get("target_temp", 0.0)),
+            scale_with_lamps=bool(d.get("scale_with_lamps", False)),
         )
 
 
@@ -1230,8 +1238,15 @@ class PulseSequencerConfig:
     group_walk: str = "forward"  # "forward" | "backward" | "pingpong" | "random" | "all"
     # What the walk steps through: "groups" = Group Switch's groups
     # (PerLampEffect.effect_group); "chase_order" = the Chase order, lamp
-    # position by position. Beat Sync's white_pulse_rotators applies here too.
+    # position by position; "alternate" = the two by turns, a phrase each,
+    # switching on the phrase start (a drop starts one too) - each walk from
+    # its beginning. Beat Sync's white_pulse_rotators applies here too.
     walk_positions: str = "groups"
+    # How many groups flash at once while the walk steps through the groups
+    # (evenly spaced, like white_pulse_rotators): 0 = the same as
+    # white_pulse_rotators; 1..4 = its own, so e.g. two lamps at once in the
+    # Chase order but one group at a time.
+    group_rotators: int = 0
     double_chance: float = 0.25  # chance a flash repeats in the same group an 8th later
     # Thinning the white flashes the way a drummer would, from the light end
     # of the metric hierarchy (see pulse_sequencer.metric_weight):
@@ -1361,6 +1376,8 @@ class PulseSequencerConfig:
     # sweep. color_sweep_width: how many neighbouring positions are lit at
     # once - a band moving round instead of a single spot, so it reads more
     # clearly; every lamp is still lit for the same share of the sweep.
+    # color_sweep_scale_with_lamps: the width is a share of the loop instead
+    # (0.5 = half the positions, at least one) - see config/lamp_units.py.
     color_sweep_enabled: bool = False
     color_sweep_color: str = "custom"  # "custom" = color_sweep_hue_deg; "dynamic" - see pulse_sequencer.dynamic_sweep_hue
     color_sweep_hue_deg: float = 200.0
@@ -1368,7 +1385,8 @@ class PulseSequencerConfig:
     color_sweep_brightness: float = 1.0
     color_sweep_beats: float = 1.0  # how long one sweep takes: 0.5, 1, 2 or 4 beats
     color_sweep_rotators: int = 1
-    color_sweep_width: int = 1
+    color_sweep_width: float = 1.0
+    color_sweep_scale_with_lamps: bool = False
     color_sweep_direction: str = "forward"  # see pulse_sequencer.COLOR_SWEEP_DIRECTIONS
     color_sweep_placement: str = "bars"  # see pulse_sequencer.COLOR_SWEEP_PLACEMENTS
     color_sweep_chance: float = 0.3  # chance an eligible spot actually gets one
@@ -1392,7 +1410,8 @@ class PulseSequencerConfig:
     dark_sweep_release_ms: float = 200.0
     dark_sweep_beats: float = 1.0  # how long one sweep takes: 0.5, 1, 2 or 4 beats
     dark_sweep_rotators: int = 1
-    dark_sweep_width: int = 1
+    dark_sweep_width: float = 1.0
+    dark_sweep_scale_with_lamps: bool = False  # see color_sweep_scale_with_lamps
     dark_sweep_direction: str = "forward"  # see pulse_sequencer.COLOR_SWEEP_DIRECTIONS
     dark_sweep_placement: str = "bars"  # see pulse_sequencer.COLOR_SWEEP_PLACEMENTS
     dark_sweep_chance: float = 0.3

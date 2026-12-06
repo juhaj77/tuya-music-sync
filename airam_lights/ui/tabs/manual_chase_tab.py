@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..manual_controller import ManualController
+from ..widgets import lamp_scale
 from ..widgets.hue_slider import HueSlider
 from ..widgets.param_slider import FloatSlider
 
@@ -96,7 +97,11 @@ class ManualChaseTab(QWidget):
             "Speed", 0.02, 5.0, ch.speed_rotations_per_s, decimals=3, suffix=" rotations/s"
         )
         self.width_slider = FloatSlider("Highlight width", 0.2, 8.0, ch.width, decimals=2, suffix=" positions")
+        lamp_scale.show_slider(self.width_slider, ch.width, ch.scale_with_lamps, (0.2, 8.0), " positions")
         self.intensity_slider = FloatSlider("Intensity (brightness boost)", 0.0, 8.0, ch.intensity, decimals=2)
+        self.scale_checkbox = lamp_scale.scale_checkbox(ch.scale_with_lamps, "Highlight width")
+        self.scale_checkbox.toggled.connect(self._on_scale_toggled)
+        layout.addWidget(self.scale_checkbox)
         for w in (self.speed_slider, self.width_slider, self.intensity_slider):
             w.valueChanged.connect(self._on_changed)
             layout.addWidget(w)
@@ -228,12 +233,24 @@ class ManualChaseTab(QWidget):
 
     # -- global settings -------------------------------------------------------------------
 
+    def _on_scale_toggled(self, scaled: bool) -> None:
+        """Width (and the music app's Steps per hit, same switch) into the
+        other unit, with the lamps selected now."""
+        ch = self.controller.config.chase
+        if scaled != ch.scale_with_lamps:
+            positions = lamp_scale.positions_now(self.controller.config, self.controller.lamp_manager.selected_device_ids())
+            ch.width = lamp_scale.convert(ch.width, scaled, positions)
+            ch.beat_multiplier = lamp_scale.convert(ch.beat_multiplier, scaled, positions)
+            ch.scale_with_lamps = scaled
+            lamp_scale.show_slider(self.width_slider, ch.width, scaled, (0.2, 8.0), " positions")
+        self._on_changed()
+
     def _on_changed(self, *_args) -> None:
         ch = self.controller.config.chase
         ch.enabled = self.enabled_checkbox.isChecked()
         ch.num_rotators = self.num_rotators_spin.value()
         ch.speed_rotations_per_s = self.speed_slider.value()
-        ch.width = self.width_slider.value()
+        ch.width = lamp_scale.slider_value(self.width_slider, ch.scale_with_lamps)
         ch.intensity = self.intensity_slider.value()
         ch.reverse = self.reverse_checkbox.isChecked()
         ch.falloff_curve = self.falloff_curve_combo.currentText()

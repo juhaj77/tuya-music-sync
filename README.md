@@ -80,13 +80,16 @@ take over ([Quick start, step 4](#quick-start)).
 
 **What a fresh install plays:** *Beat Sync* on the shared beat clock, the colour following
 the notes' pitch and travelling across the lamps hit by hit; the pulse sequencer walking
-true-white flashes round the lamps in Chase order on a 16th-note groove over 16-bar
-phrases, dark stutters in the phrase fills, colour sweeps, a dark sweep into each new
-phrase, colour strobe rolls stepping round red, green and blue with the beat (the beats
-accented), and colour flash strobes; Chase turning each lamp's hue with the music and
-Group Switch flashing the complementary colour; lamps updated 50 times a second. The
-other colour modes and the Real Time tab's tools start from tuned settings too (the
-author's, 2026-12-05).
+true-white flashes on a 16th-note groove over 16-bar phrases - one phrase through the lamp
+groups, the next round the Chase order (two opposite lamps at a time) - dark stutters in
+the phrase fills, colour sweeps, a dark sweep into each new phrase, colour strobe rolls
+stepping round a neon palette with the beat (accented where the music hits), and colour
+flash strobes; Chase turning each lamp's hue with the music and Group Switch flashing the
+complementary colour; lamps updated 50 times a second. The other colour modes and the Real
+Time tab's tools start from tuned settings too (the author's, 2026-12-06).
+Whatever counts lamps - Chase's width and steps, the sweeps' width - is set as a share of
+the loop (**Scale with the lamp count**), so the look is the same on 4 lamps or 16 as on
+the author's 8.
 
 > **Photosensitivity warning:** the strobe and flash strobe flash at rates that can
 > trigger seizures in people with photosensitive epilepsy.
@@ -758,13 +761,20 @@ together as one position - e.g. give the two lamps on each of four walls the sam
 
 - **Speed source** - `off`: a constant number of full rotations per second (0.5 = one lap
   every 2 s, however many lamps); `beat` / `intensity_peak`: still until a beat (its own
-  bass detector) or a loudness peak, then steps on *beat multiplier* positions; `clock`:
-  steps every N beats of the shared clock (the fresh-install choice).
+  bass detector) or a loudness peak, then steps on *Steps per hit* positions; `clock`:
+  steps every N beats of the shared clock, by whole lamp-steps (the fresh-install choice).
 - **Number of rotators** - highlights travelling at once, evenly spaced (2 = opposite
   sides). With as many rotators as positions nothing travels, so Chase does nothing (2
   rotators on 2 lamps). **Reverse direction** flips the way round.
 - **Highlight width** - how many positions the glow spans: low = a crisp travelling spot.
-  Scale it with the lamp count: about a third of the lamps in the chase is a good start.
+  About a third of the lamps in the chase is a good start.
+- **Scale with the lamp count** - Highlight width and Steps per hit as a **share of the
+  loop** (% of the Chase positions) instead of lamps, so the look stays the same with any
+  number of lamps: 25 % per beat is 2 lamps a beat on 8, 1 on 4, 4 on 16 - a lap a bar on
+  each. A clock move is still whole lamp-steps (at least one). Ticking or unticking it
+  converts the values with the lamps selected now, so nothing jumps; the line under it
+  shows what the shares come to on your lamps. On in a fresh install; off in configs from
+  before it existed. A built-in look's steps (in lamps) are converted into your share.
 - **Falloff curve** - `linear`, or `bezier`, which lingers near the peak colour (try it if
   the colour feels too brief).
 - **Intensity** - a brightness **boost multiplier** on the lamp's own brightness, never a
@@ -845,7 +855,8 @@ release curve*. Settings:
   under the brightness curve: attack/2 + duration + release x 1/2 for linear and
   ease_in_out, 2/3 for ease_in, 1/3 for ease_out.) A flash strobe keeps one temperature.
 - **Rotating** - how many lamps flash at once as the white walks (1, 2 opposite, 3/4 evenly
-  spaced): the sequencer's walk, and Beat Sync's `rotate`.
+  spaced): the sequencer's walk, and Beat Sync's `rotate`. The sequencer's walk through the
+  groups can have its own, *Rotating in groups* (see [Pulse sequencer](#pulse-sequencer)).
 
 A safety ceiling guarantees the lamps a colour window at least every 1.5 s of continuous
 white, so a lamp can never look stuck in white. Warm white builds up slower than cool
@@ -866,8 +877,14 @@ its per-beat pulses and the other modes have none.
   louder. *White density* is the chance each step flashes.
 - **Group walk** - each flash goes to the next lamp group, so the white travels round the
   room: `forward`, `backward` (e.g. against the Group Switch colours), `pingpong`, `random`
-  or `all`. **Walk through** - the Effect groups (`groups`) or the Chase order lamp by lamp
-  (`chase_order`). *Double chance* sometimes repeats a flash in the same group an 8th later.
+  or `all`. **Walk through** - the Effect groups (`groups`), the Chase order lamp by lamp
+  (`chase_order`), or the two by turns, a phrase each (`alternate`): one phrase walks the
+  groups, the next the Chase order, switching on the phrase start (a drop starts a new phrase
+  too), so each phrase brings a new movement. How often follows *Phrase length*. With only one
+  of the two set up it stays on that one. **Rotating in groups** - how many groups flash at
+  once in the groups' walk: `same as Rotating`, or a number of its own, e.g. 2 opposite lamps
+  in the Chase order but one group at a time. *Double chance* sometimes repeats a flash in the
+  same group an 8th later.
   On a small setup (one or two lamps, or no groups to walk through, so a flash covers
   everything) the white flashes are half as long, at most one a bar, and only while the
   music hits - in Beat Sync not after its hits stop, in the other modes not while it's calm.
@@ -981,7 +998,9 @@ with any lamp transitions.
 - **Sweep length** - half a beat to 4 beats for the whole round.
 - **Rotators** - how many run at once, evenly spaced (every lamp is still lit once per
   sweep). **Width** - how many neighbouring positions are lit at once; a band of 2-3 reads
-  more clearly than one spot. **Sweep direction** forward or backward.
+  more clearly than one spot. With **Scale with the lamp count** the width is a share of
+  the loop instead (50 % = 4 spots on 8 lamps, 2 on 4; at least one) - on in a fresh
+  install. **Sweep direction** forward or backward.
 - **Sweep placement** - `phrase` (ends on the bar line into a new phrase), `bars` (any bar line)
   or `beats` (starts on any beat, over by the bar line). Loudness, chance and minimum gap
   keep it occasional. It never runs during the strobe.
@@ -1174,7 +1193,8 @@ Chase settings.
 - **Manual Color** - pick a colour and **Apply to Selected**; Turn On / Off.
 - **White Balance** - brightness + colour temperature (0 = warmest .. 1 = coolest) on the
   white LEDs, plus **White Chase**: a warm or cool region (`target_temp`) travelling round
-  the Chase order.
+  the Chase order (its width in lamps, or with *Scale with the lamp count* a share of the
+  loop, as in Chase).
 - **Color + White** - white and colour on the same lamps at once, e.g. blue under cool white
   (reads colder) or red under warm white (warmer). Pick a lamp group or the selection, set
   both, apply - then the next group. Remembered per lamp. Needs *Lamp transitions* other

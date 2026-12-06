@@ -541,3 +541,109 @@ def test_sequencer_white_release_follows_the_chosen_curve(monkeypatch):
 
     ease_in, linear, ease_out = (white_during_release(c) for c in ("ease_in", "linear", "ease_out"))
     assert ease_in > linear > ease_out > 0.0  # lingering vs. a straight fade vs. a quick drop
+
+
+def test_sequencer_alternates_groups_and_chase_order_by_phrase(monkeypatch):
+    """walk_positions "alternate": a phrase of the Group Switch groups (two
+    lamps each here), then one of the Chase order (one lamp each)."""
+    def configure(c):
+        bs = c.color_mapping.beat_sync
+        bs.white_pulse_enabled = True
+        bs.white_pulse_duration_ms = 40.0
+        bs.white_pulse_release_ms = 30.0
+        bs.white_pulse_rotators = 1
+        c.sequencer.enabled = True
+        c.sequencer.white_pattern = "beats"
+        c.sequencer.white_density = 1.0
+        c.sequencer.white_accent_focus = 0.0
+        c.sequencer.white_build = 0.0
+        c.sequencer.double_chance = 0.0
+        c.sequencer.dark_pattern = "off"
+        c.sequencer.phrase_accent = False
+        c.sequencer.fills = False
+        c.sequencer.drop_detection = False
+        c.sequencer.phrase_bars = 1
+        c.sequencer.walk_positions = "alternate"
+
+    engine, clock, _ = _make_engine(monkeypatch, configure)
+    _run(engine, clock, 6.0, lambda: None)
+    seen, previous = [], set()
+
+    def on_tick():
+        nonlocal previous
+        current = set(engine.latest_lamp_white_targets)
+        if current - previous:
+            seen.append((engine.sequencer_status["walk"], frozenset(current - previous)))
+        previous = current
+
+    _run(engine, clock, 8.0, on_tick)
+    assert len(seen) >= 12
+    for walk, lamps in seen:
+        if walk == "groups":
+            assert lamps in ({"a", "c"}, {"b", "d"})
+        else:
+            assert len(lamps) == 1
+    walks = [walk for walk, _ in seen]
+    assert {"groups", "chase_order"} <= set(walks)
+    runs = [w for i, w in enumerate(walks) if i == 0 or w != walks[i - 1]]
+    assert len(runs) >= 3  # took turns more than once
+    logged = [e for e in engine.seq_events if e["kind"] == "white"]
+    assert {e["walk"] for e in logged} == {"groups", "chase_order"}
+
+
+def test_groups_can_rotate_apart_from_the_chase_order(monkeypatch):
+    """Rotating 2 (opposite lamps in the Chase order), Rotating in groups 1:
+    while alternating, the Chase phrases flash two opposite lamps and the
+    groups' phrases one group at a time."""
+    lamps8 = [f"l{i}" for i in range(8)]
+
+    def configure(c):
+        bs = c.color_mapping.beat_sync
+        bs.white_pulse_enabled = True
+        bs.white_pulse_duration_ms = 40.0
+        bs.white_pulse_release_ms = 30.0
+        bs.white_pulse_rotators = 2
+        c.sequencer.enabled = True
+        c.sequencer.white_pattern = "beats"
+        c.sequencer.white_density = 1.0
+        c.sequencer.white_accent_focus = 0.0
+        c.sequencer.white_build = 0.0
+        c.sequencer.double_chance = 0.0
+        c.sequencer.dark_pattern = "off"
+        c.sequencer.phrase_accent = False
+        c.sequencer.fills = False
+        c.sequencer.drop_detection = False
+        c.sequencer.phrase_bars = 1
+        c.sequencer.walk_positions = "alternate"
+        c.sequencer.group_rotators = 1
+        c.per_lamp_effects.clear()
+        for i, dev in enumerate(lamps8):  # 8 Chase positions, 4 groups of two neighbours
+            c.per_lamp_effects[dev] = PerLampEffect(device_id=dev, chase_order=i, effect_group=i // 2)
+
+    monkeypatch.setattr(_FakeLampManager, "selected_device_ids", lambda self: list(lamps8))
+    engine, clock, _ = _make_engine(monkeypatch, configure)
+    _run(engine, clock, 6.0, lambda: None)
+    seen, previous = [], set()
+
+    def on_tick():
+        nonlocal previous
+        current = set(engine.latest_lamp_white_targets)
+        if current - previous:
+            seen.append((engine.sequencer_status["walk"], frozenset(current - previous)))
+        previous = current
+
+    _run(engine, clock, 8.0, on_tick)
+    groups = [lamps for walk, lamps in seen if walk == "groups"]
+    chase = [lamps for walk, lamps in seen if walk == "chase_order"]
+    assert len(groups) >= 4 and len(chase) >= 4
+    for lamps in groups:  # one group: two neighbours
+        a, b = sorted(int(x[1:]) for x in lamps)
+        assert len(lamps) == 2 and b - a == 1 and a % 2 == 0
+    for lamps in chase:  # two opposite lamps
+        a, b = sorted(int(x[1:]) for x in lamps)
+        assert len(lamps) == 2 and b - a == 4
+    # ...and Rotating in groups 'same as Rotating' would flash 2 opposite groups = 4 lamps:
+    engine.config.sequencer.group_rotators = 0
+    seen.clear()
+    _run(engine, clock, 8.0, on_tick)
+    assert {len(lamps) for walk, lamps in seen if walk == "groups"} == {4}

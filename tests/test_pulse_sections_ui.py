@@ -347,3 +347,65 @@ def test_the_strobes_color_switch_shows_its_palette_and_sets_the_config(window, 
         assert getattr(sq, palette) == ["#00ff00", "#ff00ff"]
         checkbox.setChecked(False)
         assert not getattr(sq, flag) and editor.isHidden()
+
+
+def test_walk_through_alternate_and_its_rotators_warning(window, qapp, monkeypatch):
+    """'alternate' is offered and saved; with it Rotating is checked against
+    both the groups and the Chase positions the white walks by turns."""
+    from airam_lights.config.schema import PerLampEffect
+
+    lamps = ["a", "b", "c", "d"]
+    config = window.controller.config
+    for i, dev in enumerate(lamps):
+        config.per_lamp_effects[dev] = PerLampEffect(device_id=dev, chase_order=i, effect_group=i % 2)
+    monkeypatch.setattr(window.controller.lamp_manager, "selected_device_ids", lambda: list(lamps))
+    pulses = _effects(window, qapp, "beat_sync").pulses
+    pulses.seq_enabled_checkbox.setChecked(True)
+    combo = pulses.seq_walk_positions_combo
+    assert combo.findText("alternate") >= 0
+    combo.setCurrentText("alternate")
+    rotators = pulses.seq_group_rotators_combo
+    rotators.setCurrentIndex(rotators.findData(0))  # 'same as Rotating'
+    qapp.processEvents()
+    assert config.sequencer.walk_positions == "alternate"
+    config.color_mapping.beat_sync.white_pulse_rotators = 2  # covers both groups, not the 4 Chase positions
+    pulses._show_rotators_warning(True, True)
+    assert "2 Group Switch groups" in pulses.beat_white_rotators_note.text()
+    config.color_mapping.beat_sync.white_pulse_rotators = 1
+    pulses._show_rotators_warning(True, True)
+    assert pulses.beat_white_rotators_note.text() == ""
+
+
+def test_rotating_in_groups_is_its_own_setting(window, qapp, monkeypatch):
+    lamps = ["a", "b", "c", "d"]
+    config = window.controller.config
+    from airam_lights.config.schema import PerLampEffect
+
+    for i, dev in enumerate(lamps):
+        config.per_lamp_effects[dev] = PerLampEffect(device_id=dev, chase_order=i, effect_group=i % 2)
+    monkeypatch.setattr(window.controller.lamp_manager, "selected_device_ids", lambda: list(lamps))
+    pulses = _effects(window, qapp, "beat_sync").pulses
+    pulses.seq_enabled_checkbox.setChecked(True)
+    pulses.seq_walk_combo.setCurrentText("forward")
+    pulses.seq_walk_positions_combo.setCurrentText("alternate")
+    combo = pulses.seq_group_rotators_combo
+    assert combo.itemData(0) == 0 and combo.itemText(0) == "same as Rotating"
+    combo.setCurrentIndex(combo.findData(0))
+    qapp.processEvents()
+    assert config.sequencer.group_rotators == 0
+    combo.setCurrentIndex(combo.findData(1))
+    qapp.processEvents()
+    assert config.sequencer.group_rotators == 1
+    assert combo.isEnabled()
+    # Rotating 2 covers both groups, but the groups rotate by their own 1: no warning...
+    config.color_mapping.beat_sync.white_pulse_rotators = 2
+    pulses._show_rotators_warning(True, True)
+    assert pulses.beat_white_rotators_note.text() == ""
+    # ...while 'Rotating in groups' 2 would.
+    config.sequencer.group_rotators = 2
+    pulses._show_rotators_warning(True, True)
+    assert "Rotating in groups 2 with 2 Group Switch groups" in pulses.beat_white_rotators_note.text()
+    # Walking only the Chase order: nothing for it to do.
+    pulses.seq_walk_positions_combo.setCurrentText("chase_order")
+    qapp.processEvents()
+    assert not combo.isEnabled()

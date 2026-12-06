@@ -213,9 +213,15 @@ def test_fresh_install_starts_with_the_default_look():
     assert cfg.group_switch.enabled is True and cfg.group_switch.color_mode == "complementary"
     assert cfg.rhythm.shared_clock is True and cfg.sequencer.enabled is True
     assert cfg.sequencer.color_sweep_enabled is True and cfg.sequencer.flash_strobe_enabled is True
-    sq = cfg.sequencer  # the author's strobes of 2026-12-05: colour, flowing with the beat, accented
-    assert sq.strobe_color and sq.strobe_color_flow == "beat" and sq.strobe_accents == "meter"
+    sq = cfg.sequencer  # the author's strobes: colour, flowing with the beat, accented by the groove
+    assert sq.strobe_color and sq.strobe_color_flow == "beat" and sq.strobe_accents == "groove"
     assert sq.flash_strobe_color
+    assert sq.walk_positions == "alternate" and sq.group_rotators == 1
+    # Whatever counts lamps scales with the lamp count: shares of the author's 8 Chase positions.
+    assert cfg.chase.scale_with_lamps and (cfg.chase.width, cfg.chase.beat_multiplier) == (0.2812, 0.25)
+    assert sq.color_sweep_scale_with_lamps and sq.dark_sweep_scale_with_lamps
+    assert (sq.color_sweep_width, sq.dark_sweep_width) == (0.5, 0.375)
+    assert cfg.white_chase.scale_with_lamps
     assert cfg.network.lamp_command_rate_hz == 50.0
     assert cfg.color_mapping.hue_range.hue_max_deg == 252.0  # a mode's settings apply too
     assert cfg.color_mapping.beat_sync.white_pulse_hybrid_chance == 0.5

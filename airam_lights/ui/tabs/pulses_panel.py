@@ -15,6 +15,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -45,10 +46,12 @@ from ...effects.pulse_sequencer import (
     STROBE_COLOR_FLOWS,
     STROBE_COLOR_STARTS,
     STROBE_PLACEMENTS,
+    WALK_POSITIONS,
     WHITE_PATTERNS,
 )
 from ...engine.rules import BEAT_MODES, sequencer_dark_only
 from ..controller import AppController
+from ..widgets import lamp_scale
 from ..widgets.hue_slider import HueSlider
 from ..widgets.musical import PHRASE_LENGTHS, choice_combo, inactive_note, labeled_combo, set_active, show_note
 from ..widgets.palette_editor import PaletteEditor
@@ -198,7 +201,8 @@ class PulsesPanel(QWidget):
             bs.white_pulse_rotators,
             "How many lamps flash white at once as the white rotates, evenly spaced around the loop - "
             "2 = two lamps on opposite sides, 3 = a third of the loop apart. Used by 'rotate' above and "
-            "by the Pulse sequencer's walk.",
+            "by the Pulse sequencer's walk (through the groups only while its 'Rotating in groups' is "
+            "'same as Rotating').",
         )
         self.beat_white_rotators_combo.currentIndexChanged.connect(self._on_pulse_changed)
         white_target_row.addWidget(self.beat_white_rotators_combo)
@@ -409,10 +413,13 @@ class PulsesPanel(QWidget):
             white_off or f"Warm/cool is '{temp_mode}', not random.",
         )
         self._show_rotators_warning(white_used and rotating, sequencing)
+        # Walking only the groups, with a Rotating in groups of their own: this one isn't used.
+        own_groups = sequencing and sq.walk_positions == "groups" and sq.group_rotators > 0
         set_active(
-            [self.beat_white_rotators_combo], white_used and rotating,
+            [self.beat_white_rotators_combo], white_used and rotating and not own_groups,
             white_off or (
-                "The sequencer's Group walk is 'all' - every lamp flashes." if sequencing else
+                "The sequencer's Group walk is 'all' - every lamp flashes." if sequencing and not rotating else
+                "The sequencer walks the groups, with its own 'Rotating in groups'." if own_groups else
                 "True white lamps isn't 'rotate'."
             ),
         )
@@ -436,6 +443,15 @@ class PulsesPanel(QWidget):
             self.seq_fills_checkbox, self.seq_accent_checkbox, self.seq_drop_checkbox,
         ]
         set_active(white_controls, sequencing and not dark_only, seq_off or dark_only_reason)
+        set_active(
+            [self.seq_group_rotators_combo],
+            sequencing and not dark_only and sq.group_walk != "all" and sq.walk_positions != "chase_order",
+            seq_off or (
+                dark_only_reason if dark_only else
+                "Group walk is 'all' - every lamp flashes." if sq.group_walk == "all" else
+                "Walk through is chase_order - no groups to walk."
+            ),
+        )
         set_active(dark_controls, sequencing, seq_off)
         set_active(
             [self.seq_dynamics_slider], sequencing and not dark_only and sq.pulse_dynamics,
@@ -484,7 +500,7 @@ class PulsesPanel(QWidget):
         set_active(
             [self.seq_sweep_color_combo, self.seq_sweep_saturation_slider, self.seq_sweep_brightness_slider,
              self.seq_sweep_length_combo, self.seq_sweep_rotators_spin, self.seq_sweep_width_spin,
-             self.seq_sweep_direction_combo, self.seq_sweep_placement_combo, self.seq_sweep_level_combo,
+             self.seq_sweep_scale_checkbox, self.seq_sweep_direction_combo, self.seq_sweep_placement_combo, self.seq_sweep_level_combo,
              self.seq_sweep_chance_slider, self.seq_sweep_gap_slider, self.seq_sweep_test_button],
             extras and sq.color_sweep_enabled,
             extras_off or "Color sweep is off.",
@@ -499,7 +515,7 @@ class PulsesPanel(QWidget):
             [self.seq_dark_sweep_depth_slider,
              self.seq_dark_sweep_attack_slider, self.seq_dark_sweep_release_slider,
              self.seq_dark_sweep_length_combo, self.seq_dark_sweep_rotators_spin, self.seq_dark_sweep_width_spin,
-             self.seq_dark_sweep_direction_combo, self.seq_dark_sweep_placement_combo,
+             self.seq_dark_sweep_scale_checkbox, self.seq_dark_sweep_direction_combo, self.seq_dark_sweep_placement_combo,
              self.seq_dark_sweep_level_combo, self.seq_dark_sweep_chance_slider, self.seq_dark_sweep_gap_slider,
              self.seq_dark_sweep_test_button],
             sequencing and sq.dark_sweep_enabled,
@@ -522,13 +538,21 @@ class PulsesPanel(QWidget):
         through - then every flash lands on every lamp and nothing walks."""
         cfg = self.controller.config
         selected = self.controller.lamp_manager.selected_device_ids()
-        if sequencing and cfg.sequencer.walk_positions != "chase_order":
-            positions, kind = get_group_switch_groups(cfg.per_lamp_effects, selected), "Group Switch groups"
-        else:
-            positions, kind = get_chase_groups(cfg.per_lamp_effects, selected), "Chase positions"
-        count = len(positions)
-        if rotating and count >= 2 and cfg.color_mapping.beat_sync.white_pulse_rotators >= count:
-            show_note(self.beat_white_rotators_note, f"Rotating {cfg.color_mapping.beat_sync.white_pulse_rotators} "
+        sq = cfg.sequencer
+        rotators = cfg.color_mapping.beat_sync.white_pulse_rotators
+        walks = []  # (positions, what they are, the setting that rotates them, its value)
+        if sequencing and sq.walk_positions != "chase_order":
+            own = sq.group_rotators > 0
+            walks.append((
+                len(get_group_switch_groups(cfg.per_lamp_effects, selected)), "Group Switch groups",
+                "Rotating in groups" if own else "Rotating", sq.group_rotators if own else rotators,
+            ))
+        if not sequencing or sq.walk_positions in ("chase_order", "alternate"):
+            walks.append((len(get_chase_groups(cfg.per_lamp_effects, selected)), "Chase positions", "Rotating", rotators))
+        covered = [walk for walk in walks if 2 <= walk[0] <= walk[3]]
+        if rotating and covered:
+            count, kind, setting, value = covered[0]
+            show_note(self.beat_white_rotators_note, f"{setting} {value} "
                       f"with {count} {kind}: every flash lands on all of them at once, so the white doesn't "
                       f"walk. Choose fewer than {count}.")
         else:
@@ -633,11 +657,29 @@ class PulsesPanel(QWidget):
             "back takes several commands, so too little here can make lamps lag or get stuck.",
         )
         self.seq_walk_positions_combo = labeled_combo(
-            layout, "Walk through:", ("groups", "chase_order"), sq.walk_positions,
+            layout, "Walk through:", WALK_POSITIONS, sq.walk_positions,
             "What the walk steps through. groups: the Group Switch groups ('Effect group' on the "
-            "Devices & Setup tab). chase_order: lamp by lamp in the Chase order ('Chase order'). How many "
-            "lamps flash at once follows 'Rotating' next to True white lamps above.",
+            "Devices & Setup tab). chase_order: lamp by lamp in the Chase order ('Chase order'). "
+            "alternate: the two by turns, a phrase each - one phrase walks the groups, the next the "
+            "Chase order, switching on the phrase start (and on a drop, which starts a new phrase); "
+            "each walk starts from its beginning. Set Phrase length below. How many lamps flash at once "
+            "follows 'Rotating' next to True white lamps above (in the groups: 'Rotating in groups').",
         )
+        group_rotators_row = QHBoxLayout()
+        group_rotators_row.addWidget(QLabel("Rotating in groups:"))
+        self.seq_group_rotators_combo = choice_combo(
+            [(0, "same as Rotating"), (1, "1 group"), (2, "2 opposite groups"), (3, "3 evenly spaced"),
+             (4, "4 evenly spaced")],
+            sq.group_rotators,
+            "How many groups flash white at once while the walk steps through the groups (Walk through "
+            "groups, or the groups' phrases with alternate), evenly spaced. 'same as Rotating' follows "
+            "Rotating next to True white lamps above; a number of its own lets the two differ - e.g. "
+            "Rotating 2 opposite lamps in the Chase order, but 1 group at a time.",
+        )
+        self.seq_group_rotators_combo.currentIndexChanged.connect(self._on_sequencer_changed)
+        group_rotators_row.addWidget(self.seq_group_rotators_combo)
+        group_rotators_row.addStretch(1)
+        layout.addLayout(group_rotators_row)
         for combo in (self.seq_white_combo, self.seq_walk_combo, self.seq_walk_positions_combo):
             combo.currentTextChanged.connect(self._on_sequencer_changed)
         self.seq_dark_combo = labeled_combo(
@@ -1170,19 +1212,27 @@ class PulsesPanel(QWidget):
         rotators_spin.valueChanged.connect(self._on_sequencer_changed)
         length_row.addWidget(rotators_spin)
         length_row.addWidget(QLabel("Width:"))
-        width_spin = QSpinBox()
-        width_spin.setRange(1, 8)
-        width_spin.setValue(getattr(sq, f"{prefix}_width"))
-        width_spin.setSuffix(" spots")
+        width_spin = QDoubleSpinBox()  # whole spots, or a share of the loop
+        lamp_scale.show_spin(
+            width_spin, getattr(sq, f"{prefix}_width"), getattr(sq, f"{prefix}_scale_with_lamps"), (1, 8), " spots",
+        )
         width_spin.setToolTip(
             f"How many neighbouring Chase order positions are {lit} at once: 1 = a single spot running round, "
-            f"2 or more = a band of that many, easier to follow. Every lamp is still {lit} for the same share "
-            f"of the {noun}, and the {noun} takes the same {name} length."
+            f"2 or more = a band of that many, easier to follow - or with Scale with the lamp count, that share "
+            f"of the loop (at least one spot). Every lamp is still {lit} for the same share of the {noun}, and "
+            f"the {noun} takes the same {name} length."
         )
         width_spin.valueChanged.connect(self._on_sequencer_changed)
         length_row.addWidget(width_spin)
         length_row.addStretch(1)
         layout.addLayout(length_row)
+        scale_checkbox = lamp_scale.scale_checkbox(getattr(sq, f"{prefix}_scale_with_lamps"), f"The {noun}'s Width")
+        scale_checkbox.toggled.connect(
+            lambda scaled, prefix=prefix, spin=width_spin: self._on_sweep_scale_toggled(prefix, spin, scaled)
+        )
+        layout.addWidget(scale_checkbox)
+        # (seq_sweep_scale_checkbox / seq_dark_sweep_scale_checkbox - kept out of the returned tuple.)
+        setattr(self, f"seq_{prefix.replace('color_', '')}_scale_checkbox", scale_checkbox)
 
         direction_combo = labeled_combo(
             layout, f"{name} direction:", COLOR_SWEEP_DIRECTIONS, getattr(sq, f"{prefix}_direction"),
@@ -1226,6 +1276,17 @@ class PulsesPanel(QWidget):
             length_combo, rotators_spin, width_spin, direction_combo, placement_combo, level_combo,
             chance_slider, gap_slider, test_button, test_label,
         )
+
+    def _on_sweep_scale_toggled(self, prefix: str, spin: QDoubleSpinBox, scaled: bool) -> None:
+        """A sweep's Width into the other unit, with the lamps selected now."""
+        sq = self.controller.config.sequencer
+        if scaled != getattr(sq, f"{prefix}_scale_with_lamps"):
+            positions = lamp_scale.positions_now(self.controller.config, self.controller.lamp_manager.selected_device_ids())
+            width = lamp_scale.convert(getattr(sq, f"{prefix}_width"), scaled, positions)
+            setattr(sq, f"{prefix}_width", width)
+            setattr(sq, f"{prefix}_scale_with_lamps", scaled)
+            lamp_scale.show_spin(spin, width, scaled, (1, 8), " spots")
+        self._on_sequencer_changed()
 
     def _on_sweep_test(self) -> None:
         self.seq_sweep_test_label.setText(self.controller.engine.trigger_color_sweep_test())
@@ -1277,6 +1338,7 @@ class PulsesPanel(QWidget):
         sq.white_pattern = self.seq_white_combo.currentText()
         sq.group_walk = self.seq_walk_combo.currentText()
         sq.walk_positions = self.seq_walk_positions_combo.currentText()
+        sq.group_rotators = self.seq_group_rotators_combo.currentData()
         sq.white_density = self.seq_white_density_slider.value()
         sq.double_chance = self.seq_double_slider.value()
         sq.white_accent_focus = self.seq_focus_slider.value()
@@ -1326,7 +1388,8 @@ class PulsesPanel(QWidget):
         sq.color_sweep_brightness = self.seq_sweep_brightness_slider.value()
         sq.color_sweep_beats = self.seq_sweep_length_combo.currentData()
         sq.color_sweep_rotators = self.seq_sweep_rotators_spin.value()
-        sq.color_sweep_width = self.seq_sweep_width_spin.value()
+        sq.color_sweep_scale_with_lamps = self.seq_sweep_scale_checkbox.isChecked()
+        sq.color_sweep_width = lamp_scale.spin_value(self.seq_sweep_width_spin, sq.color_sweep_scale_with_lamps)
         sq.color_sweep_direction = self.seq_sweep_direction_combo.currentText()
         sq.color_sweep_placement = self.seq_sweep_placement_combo.currentText()
         sq.color_sweep_min_level = self.seq_sweep_level_combo.currentText()
@@ -1339,7 +1402,8 @@ class PulsesPanel(QWidget):
         sq.dark_sweep_release_ms = self.seq_dark_sweep_release_slider.value()
         sq.dark_sweep_beats = self.seq_dark_sweep_length_combo.currentData()
         sq.dark_sweep_rotators = self.seq_dark_sweep_rotators_spin.value()
-        sq.dark_sweep_width = self.seq_dark_sweep_width_spin.value()
+        sq.dark_sweep_scale_with_lamps = self.seq_dark_sweep_scale_checkbox.isChecked()
+        sq.dark_sweep_width = lamp_scale.spin_value(self.seq_dark_sweep_width_spin, sq.dark_sweep_scale_with_lamps)
         sq.dark_sweep_direction = self.seq_dark_sweep_direction_combo.currentText()
         sq.dark_sweep_placement = self.seq_dark_sweep_placement_combo.currentText()
         sq.dark_sweep_min_level = self.seq_dark_sweep_level_combo.currentText()

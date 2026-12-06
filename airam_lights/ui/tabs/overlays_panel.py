@@ -9,6 +9,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
     QSpinBox,
@@ -17,7 +18,9 @@ from PySide6.QtWidgets import (
 )
 
 from ...dsp.hue_step import SOURCES as HUE_STEP_SOURCES
+from ...effects.chase import highlight_width, steps_per_hit
 from ..controller import AppController
+from ..widgets import lamp_scale
 from ..widgets.hue_slider import HueSlider
 from ..widgets.musical import beat_divisions, choice_combo, inactive_note, set_active, show_note
 from ..widgets.param_slider import FloatSlider
@@ -232,6 +235,12 @@ class OverlaysPanel(QWidget):
         speed_col.addStretch(1)
 
         # -- right column: width/intensity/falloff/color appearance -----------------
+        self.chase_scale_checkbox = lamp_scale.scale_checkbox(ch.scale_with_lamps, "Highlight width and Steps per hit")
+        self.chase_scale_checkbox.toggled.connect(self._on_chase_scale_toggled)
+        appearance_col.addWidget(self.chase_scale_checkbox)
+        self.chase_scale_label = QLabel()
+        self.chase_scale_label.setWordWrap(True)
+        appearance_col.addWidget(self.chase_scale_label)
         self.chase_width_slider = FloatSlider(
             "Highlight width", 0.2, 8.0, ch.width, decimals=2, suffix=" lamps",
             tooltip="How many lamp-positions the glow spans, with soft falloff. Scale with your lamp "
@@ -247,6 +256,7 @@ class OverlaysPanel(QWidget):
         for w in (self.chase_width_slider, self.chase_intensity_slider):
             w.valueChanged.connect(self._on_chase_changed)
             appearance_col.addWidget(w)
+        self._show_chase_units()
         width_intensity_label = QLabel(
             "Lower width = a crisper, single-lamp-like highlight (easier to see as 'one dot moving'). "
             "Intensity multiplies the lamp's own current brightness at the highlight's peak (never adds "
@@ -712,7 +722,8 @@ class OverlaysPanel(QWidget):
         combo.currentIndexChanged.connect(on_change)
         row.addWidget(combo)
         row.addWidget(QLabel("by"))
-        spin = QSpinBox()
+        spin = QDoubleSpinBox()  # whole steps, or a share of the loop (lamp_scale.show_spin)
+        spin.setDecimals(0)
         spin.setRange(1, 8)
         spin.setValue(max(1, int(round(multiplier))))
         spin.setSuffix(f" {unit}")
@@ -772,6 +783,7 @@ class OverlaysPanel(QWidget):
                     [w("hue_shift_slider"), w("hue_step_min_slider"), w("hue_step_max_slider")], False, color_reason
                 )
         set_active([self.chase_switch_fade_slider], self.chase_switch_fade_checkbox.isChecked(), "Soft steps is off.")
+        self._show_chase_scale_note()
 
         # The overlays recolor RGB - Beat Sync White drives the lamps' white
         # mode instead, so there they don't run at all.
@@ -794,10 +806,11 @@ class OverlaysPanel(QWidget):
         ch.speed_rotations_per_s = self.chase_speed_slider.value()
         ch.reverse = self.chase_reverse_checkbox.isChecked()
         ch.sync_mode = self.chase_sync_mode_combo.currentText()
+        scaled = ch.scale_with_lamps = self.chase_scale_checkbox.isChecked()
         if ch.sync_mode == "clock":
-            ch.beat_multiplier = float(self.chase_clock_steps_spin.value())
+            ch.beat_multiplier = lamp_scale.spin_value(self.chase_clock_steps_spin, scaled)
         else:
-            ch.beat_multiplier = self.chase_multiplier_slider.value()
+            ch.beat_multiplier = lamp_scale.slider_value(self.chase_multiplier_slider, scaled)
         ch.clock_every_n_beats = self.chase_clock_every_combo.currentData()
         ch.beat_detect_low_hz = self.chase_beat_low_spin.value()
         ch.beat_detect_high_hz = self.chase_beat_high_spin.value()
@@ -807,7 +820,7 @@ class OverlaysPanel(QWidget):
         ch.peak_detect_high_hz = self.chase_peak_high_spin.value()
         ch.peak_sensitivity = self.chase_peak_sensitivity_slider.value()
         ch.peak_min_interval_ms = self.chase_peak_min_interval_slider.value()
-        ch.width = self.chase_width_slider.value()
+        ch.width = lamp_scale.slider_value(self.chase_width_slider, scaled)
         ch.intensity = self.chase_intensity_slider.value()
         ch.falloff_curve = self.chase_falloff_curve_combo.currentText()
         ch.switch_fade = self.chase_switch_fade_checkbox.isChecked()
@@ -821,6 +834,50 @@ class OverlaysPanel(QWidget):
         ch.hue_step_max_deg = self.chase_hue_step_max_slider.value()
         self.update_states()
         self.controller.apply_config_changes()
+
+    def _chase_positions(self) -> int:
+        return lamp_scale.positions_now(self.controller.config, self.controller.lamp_manager.selected_device_ids())
+
+    def _show_chase_units(self) -> None:
+        """Highlight width and Steps per hit in lamps, or as % of the loop
+        with Scale with the lamp count."""
+        ch = self.controller.config.chase
+        scaled = ch.scale_with_lamps
+        lamp_scale.show_slider(self.chase_width_slider, ch.width, scaled, (0.2, 8.0), " lamps")
+        lamp_scale.show_slider(
+            self.chase_multiplier_slider, ch.beat_multiplier, scaled, (0.125, 8.0), "x", decimals=3, share_min=0.5,
+        )
+        lamp_scale.show_spin(self.chase_clock_steps_spin, ch.beat_multiplier, scaled, (1, 8), " lamp-steps")
+
+    def _on_chase_scale_toggled(self, scaled: bool) -> None:
+        """Converts the width and steps to the other unit with the lamps
+        there are now, so the highlight looks the same right after."""
+        ch = self.controller.config.chase
+        if scaled != ch.scale_with_lamps:
+            positions = self._chase_positions()
+            ch.width = lamp_scale.convert(ch.width, scaled, positions)
+            ch.beat_multiplier = lamp_scale.convert(ch.beat_multiplier, scaled, positions)
+            ch.scale_with_lamps = scaled
+            self._show_chase_units()
+        self._on_chase_changed()
+
+    def _show_chase_scale_note(self) -> None:
+        """What the shares come to on the lamps selected now."""
+        ch = self.controller.config.chase
+        if not ch.scale_with_lamps:
+            self.chase_scale_label.setText("")
+            self.chase_scale_label.hide()
+            return
+        positions = self._chase_positions()
+        if positions < 2:
+            text = "Width and steps in % of the loop - no lamps have a Chase order yet to measure them on."
+        else:
+            steps = steps_per_hit(ch, positions)
+            text = (f"Width and steps in % of the loop. On your {positions} Chase positions: "
+                    f"{highlight_width(ch, positions):.2f} lamps wide, {steps:g} lamp-step{'' if steps == 1 else 's'} "
+                    f"per {'move' if ch.sync_mode == 'clock' else 'hit'}.")
+        self.chase_scale_label.setText(text)
+        self.chase_scale_label.show()
 
     def _refresh_hue_step_status(self) -> None:
         engine = self.controller.engine

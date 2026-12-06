@@ -18,7 +18,9 @@ themselves. On top of that grid:
   a groove instead of rolled anew every time (white_repeat).
 - Group walk: every white flash goes to the next lamp group (forward,
   ping-pong or random), so the white "dances" around the room; with
-  `double_chance` a group sometimes gets a second flash an 8th later.
+  `double_chance` a group sometimes gets a second flash an 8th later. It
+  walks Group Switch's groups or the Chase order - or the two by turns, a
+  phrase each (walk_positions "alternate"), so each phrase moves anew.
 - Phrases: bars are grouped into phrases of `phrase_bars` (4 or 8 - how
   most pop/dance music is built). The last half bar of a phrase is a fill
   (flashes get denser), followed by a dark breath and a big all-groups
@@ -59,7 +61,7 @@ import collections
 import math
 import random
 from dataclasses import dataclass
-from typing import Deque, Dict, List, Optional, Set
+from typing import Deque, Dict, List, Mapping, Optional, Set, Tuple, Union
 
 from ..config.schema import PulseSequencerConfig
 
@@ -70,6 +72,11 @@ STEPS_PER_BEAT = 4  # 16th notes
 WHITE_PATTERNS = ("off", "auto", "downbeats", "beats", "offbeats", "syncopated", "gallop", "sixteenths")
 DARK_PATTERNS = ("off", "auto", "before_downbeat", "before_phrase", "before_backbeats", "stutter")
 GROUP_WALKS = ("forward", "backward", "pingpong", "random", "all")
+# What the white walk steps through (PulseSequencerConfig.walk_positions):
+# Group Switch's groups; the Chase order, position by position; or the two
+# by turns, a phrase each - "alternate" (see PulseSequencer.walk_now).
+WALK_LAYOUTS = ("groups", "chase_order")
+WALK_POSITIONS = WALK_LAYOUTS + ("alternate",)
 # Where a strobe may end: on the bar line into a new phrase; also into the
 # phrase's second half; on any bar line; also at the middle of each bar.
 STROBE_PLACEMENTS = ("phrase", "half_phrase", "bars", "half_bars")
@@ -148,6 +155,20 @@ class PulseEvent:
     # PulseSequencerConfig.flash_strobe_enabled), for as long as the flash
     # itself would last - but at most this many beats (up to the bar line).
     strobe_beats: float = 0.0
+    # White: what `group` indexes - one of WALK_LAYOUTS (with walk_positions
+    # "alternate" it changes from phrase to phrase).
+    walk: str = "groups"
+
+
+def sweep_width_spots(config: PulseSequencerConfig, prefix: str, positions: int) -> int:
+    """How many neighbouring positions a color / dark sweep (`prefix`
+    "color_sweep" / "dark_sweep") lights at once on a loop of `positions`:
+    its width in spots, or with `prefix`_scale_with_lamps that share of the
+    loop, rounded - at least one."""
+    width = float(getattr(config, f"{prefix}_width"))
+    if getattr(config, f"{prefix}_scale_with_lamps"):
+        width *= max(1, positions)
+    return max(1, int(math.floor(width + 0.5)))
 
 
 def metric_weight(bar_step: int, steps_per_bar: int) -> float:
@@ -488,6 +509,7 @@ class PulseSequencer:
         self._sweep_until_step = 0
         self._last_sweep_starts: Dict[str, int] = {}
         self._phrase_origin_bar = 0
+        self._phrase_count = 0  # phrase starts played since the reset (walk_positions "alternate")
         self._loudness = LoudnessTracker()
         self._bar_intensities: List[float] = []  # this bar's intensity samples, for drop detection
         self._dark_only = False  # see tick()
@@ -505,6 +527,17 @@ class PulseSequencer:
         return _AUTO_WHITE[self.level] if pattern == "auto" else pattern
 
     @property
+    def walk_now(self) -> str:
+        """What the white walk steps through in this phrase, one of
+        WALK_LAYOUTS: walk_positions, or with "alternate" the groups and the
+        Chase order by turns, a phrase each - the switch lands on the phrase
+        start, so the new phrase brings a new movement."""
+        walk = self.config.walk_positions
+        if walk == "alternate":
+            return WALK_LAYOUTS[self._phrase_count % 2]
+        return walk if walk in WALK_LAYOUTS else "groups"
+
+    @property
     def dark_patterns_now(self) -> tuple:
         """The dark patterns playing now ("auto" resolved by the loudness)."""
         pattern = self.config.dark_pattern
@@ -513,11 +546,14 @@ class PulseSequencer:
     # -- main entry point ---------------------------------------------------------------
 
     def tick(
-        self, position: Optional[float], energy: float, now_s: float, dt: float, num_groups: int, beats_per_bar: int,
-        dark_only: bool = False,
+        self, position: Optional[float], energy: float, now_s: float, dt: float,
+        num_groups: Union[int, Mapping[str, int]], beats_per_bar: int, dark_only: bool = False,
     ) -> List[PulseEvent]:
         """position: BeatClock.position() (None when not locked -> no events).
-        energy: broadband loudness level (0..1) for the dynamics. dark_only:
+        energy: broadband loudness level (0..1) for the dynamics. num_groups:
+        how many positions the white walk has - one number, or one per walk
+        layout ({"groups": .., "chase_order": ..}), which walk_positions
+        "alternate" needs since the layout changes with the phrase. dark_only:
         only the dark pulses and dark sweeps (Beat Sync White) - the phrases, fills, drops
         and loudness levels go on as usual, so switching it on or off mid-song
         keeps the place in the music. Returns the events for every 16th step
@@ -543,7 +579,7 @@ class PulseSequencer:
             return []
         events: List[PulseEvent] = []
         for s in range(self._last_step + 1, step + 1):
-            step_events = self._events_for_step(s, max(1, num_groups), max(1, beats_per_bar))
+            step_events = self._events_for_step(s, num_groups, max(1, beats_per_bar))
             steps_per_bar = max(1, beats_per_bar) * STEPS_PER_BEAT
             for e in step_events:
                 e.step = s
@@ -564,7 +600,7 @@ class PulseSequencer:
 
     # -- one 16th step -----------------------------------------------------------------------
 
-    def _events_for_step(self, step: int, num_groups: int, bpb: int) -> List[PulseEvent]:
+    def _events_for_step(self, step: int, walk_sizes: Union[int, Mapping[str, int]], bpb: int) -> List[PulseEvent]:
         cfg = self.config
         steps_per_bar = bpb * STEPS_PER_BEAT
         bar = step // steps_per_bar
@@ -580,6 +616,13 @@ class PulseSequencer:
         in_fill = cfg.fills and last_bar_of_phrase and phrase_bars > 1 and bar_step >= steps_per_bar // 2
         if phrase_start:
             self._rolls.clear()  # a new phrase, a new variation of the groove
+            self._phrase_count += 1
+            if cfg.walk_positions == "alternate":
+                # The other layout: its walk starts from its beginning, and a
+                # double still due was meant for a position of the old one.
+                self._group_index = -1
+                self._group_direction = 1
+                self._pending_doubles.clear()
 
         # -- strobe (announced one 16th before it starts) ----------------------------
         strobe = None if self._dark_only else self._strobe_for_step(step, steps_per_bar, phrase_bars)
@@ -619,6 +662,7 @@ class PulseSequencer:
         self._pending_doubles.pop(step, None)
         if white_reason:
             flash_strobe = 0
+            walk, num_groups = self._walk(walk_sizes)
             if white_reason == "phrase" or cfg.group_walk == "all" or num_groups < 2:
                 white_group = None
             elif white_reason != "double":
@@ -629,6 +673,7 @@ class PulseSequencer:
                 if white_reason == "pattern" and not flash_strobe and self._roll("double", bar_step) < cfg.double_chance:
                     self._pending_doubles[step + STEPS_PER_BEAT // 2] = white_group
             event = PulseEvent("white", white_group, 1.0, white_reason)
+            event.walk = walk
             event.strobe_beats = flash_strobe / STEPS_PER_BEAT
             event.release_curve = release_curve_for(white_reason, bar_step, steps_per_bar, self.intensity)
             if cfg.pulse_dynamics:
@@ -839,6 +884,19 @@ class PulseSequencer:
         if "stutter" in patterns and in_fill and bar_step % 2 == 1:
             return PulseEvent("dark", None, 0.6 * length, "stutter")
         return None
+
+    def _walk(self, walk_sizes: Union[int, Mapping[str, int]]) -> Tuple[str, int]:
+        """(layout, its number of positions) for a white flash now. With one
+        layout set up and not the other (no Chase order, say), "alternate"
+        stays on the one there is, rather than flash every lamp for a phrase."""
+        walk = self.walk_now
+        if not isinstance(walk_sizes, Mapping):
+            return walk, max(1, int(walk_sizes))
+        if self.config.walk_positions == "alternate" and walk_sizes.get(walk, 0) < 2:
+            other = WALK_LAYOUTS[1 - WALK_LAYOUTS.index(walk)]
+            if walk_sizes.get(other, 0) >= 2:
+                walk = other
+        return walk, max(1, int(walk_sizes.get(walk, 0)))
 
     def _next_group(self, num_groups: int) -> int:
         walk = self.config.group_walk

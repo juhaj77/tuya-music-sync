@@ -96,6 +96,18 @@ class FloatSlider(QWidget):
         self._updating = False
         self.valueChanged.emit(value)
 
+    def set_range(self, minimum: float, maximum: float, value: float, decimals: int, suffix: str) -> None:
+        """Changes the range and unit, showing `value` in the new unit - for a
+        setting that can be given in two units (e.g. lamps or % of the
+        loop). Emits nothing: the caller already knows the value."""
+        self._min, self._max = minimum, maximum
+        self._updating = True
+        self._spin.setDecimals(decimals)
+        self._spin.setSuffix(suffix)
+        self._spin.setRange(minimum, maximum)
+        self._updating = False
+        self.set_value(value)
+
     def value(self) -> float:
         return self._spin.value()
 

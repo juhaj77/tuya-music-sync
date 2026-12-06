@@ -128,6 +128,23 @@ def _local_dwell_weight(position: float, n: int, dwell_weights: Optional[Sequenc
     return max(dwell_weights[idx], 0.05)
 
 
+def highlight_width(cfg, n: int) -> float:
+    """A Chase / White chase highlight's width in lamp positions on a loop of
+    `n`: `width` itself, or with scale_with_lamps that share of the loop."""
+    return cfg.width * n if cfg.scale_with_lamps else cfg.width
+
+
+def steps_per_hit(cfg: ChaseEffectConfig, n: int) -> float:
+    """How many lamp-steps Chase moves on a hit or a clock move, on a loop of
+    `n`: `beat_multiplier` itself, or with scale_with_lamps that share of
+    the loop - in whole steps with the clock (at least one: a half step
+    would park the highlight between two lamps, see the clock controls)."""
+    if not cfg.scale_with_lamps:
+        return cfg.beat_multiplier
+    steps = cfg.beat_multiplier * n
+    return float(max(1, math.floor(steps + 0.5))) if cfg.sync_mode == "clock" else steps
+
+
 def get_effect_order_groups(
     per_lamp_effects: Dict[str, PerLampEffect], selected_ids: Sequence[str], order_attr: str
 ) -> List[List[str]]:
@@ -282,11 +299,12 @@ class ChaseAnimator:
         num_rotators = max(1, int(cfg.num_rotators))
         spacing = n / num_rotators
         sweeps = [(self._sweep_start + k * spacing, self._sweep_end + k * spacing) for k in range(num_rotators)]
+        width = highlight_width(cfg, n)
         weights = []
         for i in range(n):
             weight = 0.0
             for start, end in sweeps:
-                w = _falloff_weight(_swept_min_distance(float(i), start, end, n), cfg.width, cfg.falloff_curve)
+                w = _falloff_weight(_swept_min_distance(float(i), start, end, n), width, cfg.falloff_curve)
                 if w > weight:
                     weight = w
             weights.append(weight)
@@ -364,13 +382,13 @@ class ChaseAnimator:
 
         if cfg.sync_mode == "beat" and now_s is not None:
             triggered = beat_band_energy is not None and self._beat_detector.update(beat_band_energy, now_s)
-            delta = direction * cfg.beat_multiplier / local_dwell if triggered else 0.0
+            delta = direction * steps_per_hit(cfg, n) / local_dwell if triggered else 0.0
         elif cfg.sync_mode == "intensity_peak" and now_s is not None:
             triggered = intensity_energy is not None and self._peak_detector.update(intensity_energy, now_s)
-            delta = direction * cfg.beat_multiplier / local_dwell if triggered else 0.0
+            delta = direction * steps_per_hit(cfg, n) / local_dwell if triggered else 0.0
         elif cfg.sync_mode == "clock" and now_s is not None:
             triggered = clock_beat is not None and beat_divides(clock_beat, cfg.clock_every_n_beats)
-            delta = direction * cfg.beat_multiplier / local_dwell if triggered else 0.0
+            delta = direction * steps_per_hit(cfg, n) / local_dwell if triggered else 0.0
         else:
             steps_per_s = cfg.speed_rotations_per_s * n
             delta = direction * steps_per_s * dt / local_dwell
@@ -531,11 +549,12 @@ class WhiteChaseAnimator:
         ]
 
         result = dict(targets)
+        width = highlight_width(cfg, n)
         for i, group in enumerate(groups):
             weight = 0.0
             for start, end in rotator_sweeps:
                 dist = _swept_min_distance(float(i), start, end, n)
-                w = _falloff_weight(dist, cfg.width, cfg.falloff_curve)
+                w = _falloff_weight(dist, width, cfg.falloff_curve)
                 if w > weight:
                     weight = w
             if weight <= 0.0:

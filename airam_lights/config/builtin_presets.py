@@ -22,11 +22,16 @@ the bar. The colours
 follow the music where they can: the hue step from the notes or the
 loudness, Chase and Group Switch turning each lamp's own hue
 (hue_shift_relative) by a step the music sets (dsp.hue_step).
+
+Lamp counts (Chase steps per hit, sweep widths) are written in lamps; where
+the user has that setting scaling with the lamp count, apply_builtin_preset
+turns the value into the same share of their loop (config/lamp_units.py).
 """
 from __future__ import annotations
 
 from typing import Dict
 
+from .lamp_units import LAMP_UNIT_SETTINGS, chase_position_count, to_share
 from .schema import AppConfig
 
 _CLOCK = {"shared_clock": True, "tempo_lock": True}
@@ -841,8 +846,13 @@ def _targets(config: AppConfig) -> dict:
 def apply_builtin_preset(config: AppConfig, name: str) -> None:
     """Writes the named preset's settings into `config` in place."""
     preset = BUILTIN_PRESETS[name]
+    positions = chase_position_count(config.per_lamp_effects, [device.id for device in config.devices])
     for section, target in _targets(config).items():
-        for key, value in preset.get(section, {}).items():
+        values = preset.get(section, {})
+        for key, value in values.items():
             if not hasattr(target, key):
                 raise KeyError(f"Preset '{name}': unknown setting {section}.{key}")
+            scale = LAMP_UNIT_SETTINGS.get((section, key))
+            if scale is not None and scale not in values and getattr(target, scale):
+                value = to_share(value, positions)  # the preset's lamps, in the user's share of the loop
             setattr(target, key, value)

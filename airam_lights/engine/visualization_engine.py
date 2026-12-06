@@ -67,6 +67,7 @@ from ..effects.pulse_sequencer import (
     strobe_accent_weights,
     strobe_plan,
     strobe_steps,
+    sweep_width_spots,
 )
 from ..dsp.smoothing import AttackReleaseSmoother, HueSmoother
 from ..dsp.hits import FLASH_MIN as HIT_FLASH_MIN, HitTracker, flash_level
@@ -319,7 +320,10 @@ class VisualizationEngine:
         # The hue the lamps show (before the overlays), for the color sweep's
         # "dynamic" colour - None while there's no clear one.
         self._show_hue: Optional[float] = None
-        self._seq_groups: list = []
+        # The positions the sequencer's white walk can step through, by layout
+        # ("groups", "chase_order" - pulse_sequencer.WALK_LAYOUTS): only the
+        # one walk_positions picks, both while it alternates them.
+        self._seq_walks: Dict[str, list] = {}
         self._seq_white_until: Dict[str, float] = {}
         self._seq_white_started: Dict[str, float] = {}
         self._seq_white_temp: Dict[str, float] = {}
@@ -475,6 +479,7 @@ class VisualizationEngine:
             "intensity": self._sequencer.intensity,
             "white_pattern": None if dark_only else self._sequencer.white_pattern_now,
             "dark_patterns": self._sequencer.dark_patterns_now,
+            "walk": self._sequencer.walk_now,  # what the white walk steps through in this phrase
             "strobe": self.last_strobe if self.config.sequencer.strobe_enabled and not dark_only else None,
         }
 
@@ -1431,13 +1436,15 @@ class VisualizationEngine:
         if sq.strobe_enabled and sq.strobe_accents == "groove":
             self._learn_groove(frame, position)
         loudness = band_energy(frame, 20.0, 16000.0)
-        if self.config.sequencer.walk_positions == "chase_order":
-            self._seq_groups = get_chase_groups(self.config.per_lamp_effects, selected_ids)
-        else:
-            self._seq_groups = get_group_switch_groups(self.config.per_lamp_effects, selected_ids)
+        walk = sq.walk_positions
+        self._seq_walks = {}
+        if walk in ("chase_order", "alternate"):
+            self._seq_walks["chase_order"] = get_chase_groups(self.config.per_lamp_effects, selected_ids)
+        if walk != "chase_order":
+            self._seq_walks["groups"] = get_group_switch_groups(self.config.per_lamp_effects, selected_ids)
         events = self._sequencer.tick(
-            position, loudness, wall_now, dt, len(self._seq_groups), self.config.rhythm.beats_per_bar,
-            dark_only=dark_only,
+            position, loudness, wall_now, dt, {layout: len(lamps) for layout, lamps in self._seq_walks.items()},
+            self.config.rhythm.beats_per_bar, dark_only=dark_only,
         )
         cfg = self.config.color_mapping.beat_sync  # the pulses' look, in every mode
         for event in events:
@@ -1483,12 +1490,12 @@ class VisualizationEngine:
             return
         if not cfg.white_pulse_enabled:
             return
-        groups = self._seq_groups
+        groups = self._seq_walks.get(event.walk, [])
         small = len(selected_ids) <= _SMALL_SETUP_LAMPS or len(groups) < 2
         if small and not self._small_setup_white_allowed(wall_now):
             return
         if event.group is not None and len(groups) >= 2:
-            lamps = spread_positions(groups, event.group % len(groups), cfg.white_pulse_rotators)
+            lamps = spread_positions(groups, event.group % len(groups), self._walk_rotators(event.walk, cfg))
         else:
             lamps = selected_ids
         # The flash's shape: the white pulse settings, scaled per flash by the
@@ -1526,7 +1533,7 @@ class VisualizationEngine:
             period = self._beat_clock.period_s or 0.5
             # The flash's envelope in beats, for the info panel's timeline.
             self._log_seq_event(
-                event, length=length / period, flash_strobe=flash_strobe,
+                event, length=length / period, flash_strobe=flash_strobe, walk=event.walk,
                 attack=attack / period, hold=hold / period, release=release / period, curve=curve,
                 temp=temp_start if lamps else temp, temp_end=temp_end,
             )
@@ -1545,6 +1552,15 @@ class VisualizationEngine:
                 self._seq_white_temp_end.pop(lamp, None)
             else:
                 self._seq_white_temp_end[lamp] = temp_end
+
+    def _walk_rotators(self, walk: str, cfg) -> int:
+        """How many positions a sequencer white flash lands on at once in
+        this walk layout: Rotating (white_pulse_rotators), or in the groups
+        Rotating in groups when that has a value of its own."""
+        own = self.config.sequencer.group_rotators
+        if walk == "groups" and own > 0:
+            return min(4, int(own))
+        return cfg.white_pulse_rotators
 
     def _small_setup_white_allowed(self, wall_now: float) -> bool:
         """Whether a small setup's sequencer white flash may go out now (see
@@ -1836,7 +1852,7 @@ class VisualizationEngine:
         n = len(positions)
         count = max(1, min(int(getattr(sq, f"{prefix}_rotators")), n))
         steps = int(math.ceil(n / count))
-        width = max(1, min(int(getattr(sq, f"{prefix}_width")), steps))
+        width = max(1, min(sweep_width_spots(sq, prefix, n), steps))
         travel = steps + width - 1  # the band's front, from the first position until its back leaves the last
         index = min(travel - 1, int(progress * travel))
         if index < sweep["last"]:
@@ -1960,7 +1976,7 @@ class VisualizationEngine:
         else:
             look = f"depth {sq.dark_sweep_depth:g}"
         setattr(self, attr, sweep)
-        rotators, width = getattr(sq, f"{prefix}_rotators"), getattr(sq, f"{prefix}_width")
+        rotators, width = getattr(sq, f"{prefix}_rotators"), sweep_width_spots(sq, prefix, len(positions))
         return (
             f"Playing the {name} {repeats} times in a row: {beats:g} beats ({beats * period:.2f} s) round "
             f"{len(positions)} Chase positions, {rotators} rotator(s), width {width}, "

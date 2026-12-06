@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..manual_controller import ManualController
+from ..widgets import lamp_scale
 from ..widgets.param_slider import FloatSlider
 
 
@@ -92,8 +93,12 @@ class ManualWhiteTab(QWidget):
             "Speed", 0.02, 5.0, wc.speed_rotations_per_s, decimals=3, suffix=" rotations/s"
         )
         self.width_slider = FloatSlider("Highlight width", 0.2, 8.0, wc.width, decimals=2, suffix=" positions")
+        lamp_scale.show_slider(self.width_slider, wc.width, wc.scale_with_lamps, (0.2, 8.0), " positions")
         self.intensity_slider = FloatSlider("Intensity (brightness boost)", 0.0, 8.0, wc.intensity, decimals=2)
         self.target_temp_slider = FloatSlider("Region (warm..cool)", 0.0, 1.0, wc.target_temp, decimals=2)
+        self.scale_checkbox = lamp_scale.scale_checkbox(wc.scale_with_lamps, "Highlight width")
+        self.scale_checkbox.toggled.connect(self._on_scale_toggled)
+        chase_layout.addWidget(self.scale_checkbox)
         for w in (self.speed_slider, self.width_slider, self.intensity_slider, self.target_temp_slider):
             w.valueChanged.connect(self._on_chase_changed)
             chase_layout.addWidget(w)
@@ -172,12 +177,22 @@ class ManualWhiteTab(QWidget):
 
         threading.Thread(target=_run, daemon=True).start()
 
+    def _on_scale_toggled(self, scaled: bool) -> None:
+        """The width into the other unit, with the lamps selected now."""
+        wc = self.controller.config.white_chase
+        if scaled != wc.scale_with_lamps:
+            positions = lamp_scale.positions_now(self.controller.config, self.controller.lamp_manager.selected_device_ids())
+            wc.width = lamp_scale.convert(wc.width, scaled, positions)
+            wc.scale_with_lamps = scaled
+            lamp_scale.show_slider(self.width_slider, wc.width, scaled, (0.2, 8.0), " positions")
+        self._on_chase_changed()
+
     def _on_chase_changed(self, *_args) -> None:
         wc = self.controller.config.white_chase
         wc.enabled = self.enabled_checkbox.isChecked()
         wc.num_rotators = self.num_rotators_spin.value()
         wc.speed_rotations_per_s = self.speed_slider.value()
-        wc.width = self.width_slider.value()
+        wc.width = lamp_scale.slider_value(self.width_slider, wc.scale_with_lamps)
         wc.intensity = self.intensity_slider.value()
         wc.target_temp = self.target_temp_slider.value()
         wc.reverse = self.reverse_checkbox.isChecked()

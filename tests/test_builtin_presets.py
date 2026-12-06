@@ -27,7 +27,7 @@ PROTECTED = {
     "rhythm": {"detect_low_hz", "detect_high_hz", "sensitivity", "min_interval_ms", "min_energy", "lead_ms"},
     # What the walk steps through depends on how the lamps are set up; the
     # strobe's brightness and rate ceiling are a comfort and safety limit.
-    "sequencer": {"walk_positions", "strobe_max_hz", "strobe_brightness"},
+    "sequencer": {"walk_positions", "group_rotators", "strobe_max_hz", "strobe_brightness"},
 }
 
 # Each preset says which layers are on, so the look is the same whatever was on before.

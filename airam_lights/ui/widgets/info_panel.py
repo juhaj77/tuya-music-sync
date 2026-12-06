@@ -434,6 +434,8 @@ class InfoPanel(QFrame):
         if status["white_pattern"] is None:  # Beat Sync White: its dark pulses only
             return f"<span style='color:{theme.MUTED}'>Sequencer, dark pulses only: <b>{dark}</b></span>"
         parts = [f"Sequencer: white <b>{status['white_pattern']}</b>", f"dark {dark}"]
+        if sq.walk_positions == "alternate":
+            parts.append("walk: <b>" + ("Chase order" if status.get("walk") == "chase_order" else "groups") + "</b>")
         latest = {}
         for e in engine.seq_events:
             latest[e["kind"]] = e
@@ -442,7 +444,8 @@ class InfoPanel(QFrame):
             if white["group"] is None:
                 where = "every lamp"
             else:
-                where = f"group {white['group'] + 1}"
+                kind = "Chase position" if white.get("walk") == "chase_order" else "group"
+                where = f"{kind} {white['group'] + 1}"
             what = "flash strobe" if white.get("flash_strobe") else "white"
             parts.append(f"last {what}: {where} ({white['reason']})")
         if sq.strobe_enabled and status.get("strobe"):
